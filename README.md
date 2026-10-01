@@ -17,24 +17,35 @@ via interface Tkinter (`interface.py`).
   recomprimido (vai do jeito que está, podendo estourar o limite de anexo
   de e-mail).
 
-## Instalação
+## Instalação e uso (cliente — recomendado)
 
 ```
 git clone https://github.com/Cemag-pcp/nf_romaneio.git
 cd nf_romaneio
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
 ```
-
-`playwright` está no `requirements.txt` mas só é usado por `innovaro.py`
-(script standalone, fora do fluxo principal) — não precisa rodar
-`playwright install` pra usar a interface normal.
 
 Copie `.env.example` para `.env` e preencha as credenciais (ver os
 comentários de cada variável no próprio arquivo — `PLOOMES_TOKEN` é
 obrigatório; as `EMAIL_*` são obrigatórias só se for usar a Etapa 7, envio
 de teste; as `INNOVARO_*` só valem pro script standalone `innovaro.py`).
+
+Depois é só dar duplo clique em **`setup_projeto.bat`** — ele atualiza o
+repositório (`git pull`), cria/ativa o ambiente virtual, instala as
+dependências e já abre o programa. Nas próximas vezes, é só rodar ele de
+novo (pula os passos que já estão prontos).
+
+## Instalação manual (sem o .bat)
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python interface.py
+```
+
+`playwright` está no `requirements.txt` mas só é usado por `innovaro.py`
+(script standalone, fora do fluxo principal) — não precisa rodar
+`playwright install` pra usar a interface normal.
 
 ## Uso
 

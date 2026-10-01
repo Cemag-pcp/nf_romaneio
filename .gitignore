@@ -3,6 +3,7 @@ __pycache__/
 downloads/
 pdf_comprimidos/
 _originais_sem_comprimir/
+.venv/
 
 # Artefatos de exploração/debug (dumps da API do Ploomes, scripts de uso
 # único) — não fazem parte do app, não precisam ir pro repositório do cliente.
