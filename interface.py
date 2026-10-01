@@ -1,14 +1,24 @@
 """
-Interface de teste (Tkinter) para o fluxo completo: usuário informa o Id do
-documento derivado (o próprio Deal já derivado, ex: 15372554 — já tem
-OriginDealId apontando pro negócio original, não precisa mais resolver isso
-aqui) E a data da planilha de carga (DD/MM/AAAA) — só um documento por vez
-(pedido do usuário 2026-10-01: antes aceitava vários Ids separados por ";",
-mas isso deixou de fazer sentido já que a data de carga é uma só por
-execução e entra na montagem do link do checklist, ver etapa 6/7 abaixo) ->
-processar_um_documento() roda as etapas marcadas nas checkboxes, cada uma
-independente das outras (pensado pra validar cada pedaço do fluxo
-separadamente):
+Interface Tkinter pro fluxo completo de NF+Romaneio. Duas abas (pedido do
+usuário 2026-10-01):
+
+  - "Modo real" (abre selecionada por padrão) — só o Id do documento
+    derivado + a data da planilha de carga, sem checkbox nenhum: roda as 7
+    etapas completas, incluindo o envio do e-mail DE VERDADE pro cliente.
+    Pensada pro uso normal, dia a dia.
+  - "Modo teste" — Id + data + um checkbox por etapa, pra validar cada
+    pedaço do fluxo isoladamente (ex: só conferir o catálogo de um
+    produto, sem mexer no Ploomes nem mandar e-mail). Continua exigindo os
+    dois checkboxes de e-mail marcados pra enviar de verdade pro cliente —
+    por padrão fica tudo em modo de teste (manda só pro e-mail interno).
+
+As duas abas usam o Id do documento derivado (o próprio Deal já derivado,
+ex: 15372554 — já tem OriginDealId apontando pro negócio original, não
+precisa mais resolver isso aqui) e a data da planilha de carga (DD/MM/AAAA,
+entra na montagem do link do checklist, ver etapa 6/7 abaixo) — só um
+documento por vez em cada execução. processar_um_documento() roda as
+etapas marcadas (fixas em "Modo real", nas checkboxes em "Modo teste"),
+cada uma independente das outras:
 
   1. Preencher campos do checklist e avançar etapas do funil
      (main.executar_com_padroes).
@@ -47,18 +57,23 @@ separadamente):
      o link do checklist), a simulação MOSTRA um aviso listando o que falta
      — pedido explícito do usuário (2026-10-01): "se não encontrar alguma
      coisa ... não deverá enviar".
-  7. Enviar esse mesmo e-mail de verdade via SMTP (email_sender.enviar_email)
-     — envio real pela API do Ploomes está bloqueado (POST /Emails retorna
-     401, falta permissão do módulo de E-mails pro usuário do token, ver
+  7. Enviar esse mesmo e-mail via SMTP (email_sender.enviar_email) — envio
+     real pela API do Ploomes está bloqueado (POST /Emails retorna 401,
+     falta permissão do módulo de E-mails pro usuário do token, ver
      [[project_nf_romaneio_ploomes]]), então isso usa SMTP direto com as
-     credenciais EMAIL_* do .env. SEMPRE em modo_teste=True por enquanto: o
+     credenciais EMAIL_* do .env. Por padrão roda em modo_teste=True: o
      assunto/corpo/anexos saem idênticos ao que iria pro cliente, mas o
      único destinatário de verdade é email_sender.EMAIL_TESTE_DESTINATARIO
      — o destinatário/cc reais do cliente ficam só registrados no prefixo
      do assunto, pra dar pra conferir sem nenhum risco de mandar pra fora.
-     Reaproveita a simulação da etapa 6 se ela já tiver rodado nesta
-     execução. SE FALTAR QUALQUER COISA (mesma lista da etapa 6), o ENVIO É
-     BLOQUEADO — não manda nada, só loga o que está faltando.
+     O checkbox extra "Enviar pro e-mail REAL do cliente" (desmarcado por
+     padrão, pedido do usuário 2026-10-01) troca pra modo_teste=False —
+     manda pro destinatário/cc DE VERDADE, sem como desfazer; por isso exige
+     o checkbox de envio junto E tem um aviso extra no diálogo de
+     confirmação. Reaproveita a simulação da etapa 6 se ela já tiver rodado
+     nesta execução. SE FALTAR QUALQUER COISA (mesma lista da etapa 6), o
+     ENVIO É BLOQUEADO — não manda nada, só loga o que está faltando (vale
+     nos dois modos).
 
 O Innovaro (innovaro.py) NÃO é mais acionado aqui — o Romaneio já vem
 direto da API do Ploomes (mesmo PDF, sem precisar abrir o ERP pra gerar o
@@ -76,10 +91,11 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox, scrolledtext
+from tkinter import messagebox, scrolledtext, ttk
 
 from catalogo_pecas import buscar_catalogo
 from email_sender import EMAIL_TESTE_DESTINATARIO, enviar_email
+from gerenciar_arquivos import JanelaGerenciarArquivos
 from main import executar_com_padroes, montar_link_checklist_carga, montar_simulacao_email
 from manuais import buscar_manual
 from pdf_compressor import comprimir_se_necessario
@@ -306,7 +322,11 @@ def processar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, op
         log("--- Etapa 6 (simular e-mail) desmarcada — pulando ---")
 
     if opcoes["enviar_email_teste"]:
-        log("--- Etapa 7: enviando e-mail de TESTE via SMTP (NÃO vai pro cliente) ---")
+        envio_real = opcoes.get("enviar_email_real", False)
+        if envio_real:
+            log("--- Etapa 7: ENVIANDO E-MAIL DE VERDADE PRO CLIENTE (não é teste) ---")
+        else:
+            log("--- Etapa 7: enviando e-mail de TESTE via SMTP (NÃO vai pro cliente) ---")
         simulacao = montar_simulacao()
         if simulacao["problemas"]:
             log("  ENVIO BLOQUEADO — faltando:")
@@ -320,14 +340,18 @@ def processar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, op
                     assunto=simulacao["assunto"],
                     corpo=simulacao["corpo"],
                     anexos=simulacao["anexos"],
-                    modo_teste=True,
+                    modo_teste=not envio_real,
                 )
-                log(f"  E-mail de teste enviado para {EMAIL_TESTE_DESTINATARIO}.")
-                log(f"  (destinatário/cc reais ficaram só no prefixo do assunto: {simulacao['para']} / cc: {', '.join(simulacao['cc']) if simulacao['cc'] else '(nenhum)'})")
+                if envio_real:
+                    cc_fmt = ", ".join(simulacao["cc"]) if simulacao["cc"] else "(nenhum)"
+                    log(f"  E-mail enviado DE VERDADE para {simulacao['para']} (cc: {cc_fmt}).")
+                else:
+                    log(f"  E-mail de teste enviado para {EMAIL_TESTE_DESTINATARIO}.")
+                    log(f"  (destinatário/cc reais ficaram só no prefixo do assunto: {simulacao['para']} / cc: {', '.join(simulacao['cc']) if simulacao['cc'] else '(nenhum)'})")
             except Exception as erro:
-                log(f"  ERRO ao enviar e-mail de teste: {erro}")
+                log(f"  ERRO ao enviar e-mail: {erro}")
     else:
-        log("--- Etapa 7 (enviar e-mail de teste via SMTP) desmarcada — pulando ---")
+        log("--- Etapa 7 (enviar e-mail via SMTP) desmarcada — pulando ---")
 
     return True
 
@@ -350,24 +374,127 @@ def rodar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, opcoes
 class Interface:
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.title("Teste — NF_romaneio")
+        root.title("NF_romaneio")
+        self.fila: queue.Queue = queue.Queue()
+        self.botoes_execucao: list = []  # desabilitados/reabilitados juntos — só 1 execução por vez
 
         quadro = tk.Frame(root, padx=10, pady=10)
         quadro.pack(fill="both", expand=True)
 
-        tk.Label(quadro, text="Id do documento derivado:").grid(row=0, column=0, sticky="w")
-        self.campo_deal_id = tk.Entry(quadro, width=20)
-        self.campo_deal_id.grid(row=0, column=1, sticky="w", padx=(5, 0))
-        self.campo_deal_id.focus()
+        topo = tk.Frame(quadro)
+        topo.pack(fill="x")
+        tk.Button(
+            topo, text="Gerenciar catálogo e manuais...", command=self.ao_clicar_gerenciar_arquivos
+        ).pack(side="right")
 
-        tk.Label(quadro, text="Data da planilha de carga (DD/MM/AAAA):").grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.campo_data_carga = tk.Entry(quadro, width=20)
-        self.campo_data_carga.grid(row=1, column=1, sticky="w", padx=(5, 0), pady=(4, 0))
+        self.notebook = ttk.Notebook(quadro)
+        self.notebook.pack(fill="x", pady=(8, 0))
 
-        self.botao_executar = tk.Button(quadro, text="Executar", command=self.ao_clicar_executar)
-        self.botao_executar.grid(row=0, column=2, rowspan=2, padx=(10, 0))
+        aba_real = tk.Frame(self.notebook, padx=10, pady=10)
+        aba_teste = tk.Frame(self.notebook, padx=10, pady=10)
+        self.notebook.add(aba_real, text="Modo real")
+        self.notebook.add(aba_teste, text="Modo teste")
+        self.notebook.select(aba_real)  # aba "Modo real" é a que abre por padrão
 
-        quadro_etapas = tk.LabelFrame(quadro, text="Etapas a rodar (para validação)", padx=8, pady=5)
+        self._montar_aba_real(aba_real)
+        self._montar_aba_teste(aba_teste)
+
+        self.log = scrolledtext.ScrolledText(quadro, width=90, height=22, state="disabled")
+        self.log.pack(fill="both", expand=True, pady=(10, 0))
+
+        self.campo_deal_id_real.focus()
+        self.root.bind("<Return>", lambda _evento: self._ao_pressionar_enter())
+
+    def _ao_pressionar_enter(self) -> None:
+        if self.notebook.index(self.notebook.select()) == 0:
+            self.ao_clicar_executar_real()
+        else:
+            self.ao_clicar_executar_teste()
+
+    # ------------------------------------------------------------------
+    # Aba "Modo real" — só Id + data; roda as 7 etapas completas, incluindo
+    # o envio de e-mail DE VERDADE pro cliente. Sem checkbox, sem meio-termo
+    # (pedido do usuário 2026-10-01) — pra isso é a aba "Modo teste".
+    # ------------------------------------------------------------------
+
+    def _montar_aba_real(self, aba: tk.Frame) -> None:
+        tk.Label(aba, text="Id do documento derivado:").grid(row=0, column=0, sticky="w")
+        self.campo_deal_id_real = tk.Entry(aba, width=20)
+        self.campo_deal_id_real.grid(row=0, column=1, sticky="w", padx=(5, 0))
+
+        tk.Label(aba, text="Data da planilha de carga (DD/MM/AAAA):").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        self.campo_data_carga_real = tk.Entry(aba, width=20)
+        self.campo_data_carga_real.grid(row=1, column=1, sticky="w", padx=(5, 0), pady=(4, 0))
+
+        self.botao_executar_real = tk.Button(
+            aba, text="Executar (envio real)", command=self.ao_clicar_executar_real
+        )
+        self.botao_executar_real.grid(row=0, column=2, rowspan=2, padx=(10, 0))
+        self.botoes_execucao.append(self.botao_executar_real)
+
+        tk.Label(
+            aba,
+            text=(
+                "⚠ Roda o fluxo completo (preenche/avança o Deal no Ploomes, busca DANFE/Romaneio/"
+                "catálogo/manual) e manda o e-mail DE VERDADE pro cliente. Bloqueia sozinho se faltar "
+                "algo (DANFE, Romaneio, catálogo, manual ou a data de carga)."
+            ),
+            wraplength=560,
+            justify="left",
+            fg="#a01a1a",
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+    def ao_clicar_executar_real(self) -> None:
+        validado = self._validar_id_e_data(self.campo_deal_id_real, self.campo_data_carga_real)
+        if validado is None:
+            return
+        deal_id_derivado, bruto_data, data_carga_iso = validado
+
+        opcoes = {
+            "preencher_e_avancar": True,
+            "trazer_documentos": True,
+            "trazer_nomes_produtos": True,
+            "buscar_catalogo": True,
+            "buscar_manual": True,
+            "simular_email": True,
+            "enviar_email_teste": True,
+            "enviar_email_real": True,
+        }
+
+        pergunta = (
+            "⚠ ATENÇÃO — MODO REAL: isso vai preencher/avançar o Deal de verdade no Ploomes E mandar "
+            f"o e-mail de verdade pro cliente do documento {deal_id_derivado} (data de carga "
+            f"{bruto_data}). Isso não tem como desfazer. Confirma?"
+        )
+        if not messagebox.askyesno("Confirmar MODO REAL", pergunta):
+            return
+
+        self._iniciar_execucao(deal_id_derivado, data_carga_iso, opcoes)
+
+    # ------------------------------------------------------------------
+    # Aba "Modo teste" — Id + data + checkbox por etapa, pra validar cada
+    # pedaço do fluxo isoladamente sem rodar tudo (e sem risco de envio
+    # real, a menos que o usuário marque os dois checkboxes de e-mail).
+    # ------------------------------------------------------------------
+
+    def _montar_aba_teste(self, aba: tk.Frame) -> None:
+        tk.Label(aba, text="Id do documento derivado:").grid(row=0, column=0, sticky="w")
+        self.campo_deal_id_teste = tk.Entry(aba, width=20)
+        self.campo_deal_id_teste.grid(row=0, column=1, sticky="w", padx=(5, 0))
+
+        tk.Label(aba, text="Data da planilha de carga (DD/MM/AAAA):").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        self.campo_data_carga_teste = tk.Entry(aba, width=20)
+        self.campo_data_carga_teste.grid(row=1, column=1, sticky="w", padx=(5, 0), pady=(4, 0))
+
+        self.botao_executar_teste = tk.Button(aba, text="Executar", command=self.ao_clicar_executar_teste)
+        self.botao_executar_teste.grid(row=0, column=2, rowspan=2, padx=(10, 0))
+        self.botoes_execucao.append(self.botao_executar_teste)
+
+        quadro_etapas = tk.LabelFrame(aba, text="Etapas a rodar (para validação)", padx=8, pady=5)
         quadro_etapas.grid(row=2, column=0, columnspan=3, sticky="we", pady=(8, 0))
 
         self.var_preencher_e_avancar = tk.BooleanVar(value=True)
@@ -377,6 +504,7 @@ class Interface:
         self.var_buscar_manual = tk.BooleanVar(value=True)
         self.var_simular_email = tk.BooleanVar(value=True)
         self.var_enviar_email_teste = tk.BooleanVar(value=False)
+        self.var_enviar_email_real = tk.BooleanVar(value=False)
 
         tk.Checkbutton(
             quadro_etapas,
@@ -410,39 +538,21 @@ class Interface:
         ).pack(anchor="w")
         tk.Checkbutton(
             quadro_etapas,
-            text=f"Enviar e-mail de TESTE via SMTP (vai de verdade, mas só pra {EMAIL_TESTE_DESTINATARIO})",
+            text=f"Enviar e-mail via SMTP (por padrão, modo TESTE — vai só pra {EMAIL_TESTE_DESTINATARIO})",
             variable=self.var_enviar_email_teste,
         ).pack(anchor="w")
+        tk.Checkbutton(
+            quadro_etapas,
+            text="⚠ Enviar pro e-mail REAL do cliente (desmarcado = sempre modo teste, mesmo com o de cima marcado)",
+            variable=self.var_enviar_email_real,
+            fg="#a01a1a",
+        ).pack(anchor="w", padx=(20, 0))
 
-        self.log = scrolledtext.ScrolledText(quadro, width=90, height=25, state="disabled")
-        self.log.grid(row=3, column=0, columnspan=3, pady=(10, 0))
-
-        self.fila: queue.Queue = queue.Queue()
-        self.root.bind("<Return>", lambda _evento: self.ao_clicar_executar())
-
-    def escrever_log(self, texto: str) -> None:
-        self.log.configure(state="normal")
-        self.log.insert("end", texto + "\n")
-        self.log.see("end")
-        self.log.configure(state="disabled")
-
-    def ao_clicar_executar(self) -> None:
-        bruto_id = self.campo_deal_id.get().strip()
-        if not bruto_id.isdigit():
-            messagebox.showerror("Id inválido", "Digite um único Id de documento derivado (só números).")
+    def ao_clicar_executar_teste(self) -> None:
+        validado = self._validar_id_e_data(self.campo_deal_id_teste, self.campo_data_carga_teste)
+        if validado is None:
             return
-        deal_id_derivado = int(bruto_id)
-
-        bruto_data = self.campo_data_carga.get().strip()
-        try:
-            data_carga_iso = datetime.strptime(bruto_data, "%d/%m/%Y").strftime("%Y-%m-%d")
-        except ValueError:
-            messagebox.showerror(
-                "Data inválida",
-                "Digite a data da planilha de carga no formato DD/MM/AAAA — ela monta o link do "
-                "checklist no e-mail; sem ela, o envio fica bloqueado.",
-            )
-            return
+        deal_id_derivado, bruto_data, data_carga_iso = validado
 
         opcoes = {
             "preencher_e_avancar": self.var_preencher_e_avancar.get(),
@@ -452,9 +562,18 @@ class Interface:
             "buscar_manual": self.var_buscar_manual.get(),
             "simular_email": self.var_simular_email.get(),
             "enviar_email_teste": self.var_enviar_email_teste.get(),
+            "enviar_email_real": self.var_enviar_email_real.get(),
         }
         if not any(opcoes.values()):
             messagebox.showerror("Nada marcado", "Marque ao menos uma das etapas antes de executar.")
+            return
+        if opcoes["enviar_email_real"] and not opcoes["enviar_email_teste"]:
+            messagebox.showerror(
+                "Falta marcar o envio",
+                "Pra enviar pro e-mail real do cliente, marque também o checkbox "
+                "'Enviar e-mail via SMTP' — o de cima é o que dispara a etapa 7; o de baixo só muda "
+                "o destinatário de teste pro destinatário real.",
+            )
             return
 
         acoes = []
@@ -470,18 +589,55 @@ class Interface:
             acoes.append("buscar o manual de montagem de cada produto")
         if opcoes["simular_email"]:
             acoes.append("simular (sem enviar) o e-mail pro cliente")
-        if opcoes["enviar_email_teste"]:
+        if opcoes["enviar_email_teste"] and not opcoes["enviar_email_real"]:
             acoes.append(f"ENVIAR de verdade um e-mail de teste via SMTP pra {EMAIL_TESTE_DESTINATARIO}")
+        elif opcoes["enviar_email_teste"] and opcoes["enviar_email_real"]:
+            acoes.append("ENVIAR O E-MAIL DE VERDADE PRO CLIENTE (não é teste!)")
 
-        confirmar = messagebox.askyesno(
-            "Confirmar",
+        pergunta = (
             f"Isso vai buscar o documento derivado {deal_id_derivado} (data de carga {bruto_data}) e: "
-            f"{'; '.join(acoes)}. Confirma?",
+            f"{'; '.join(acoes)}. Confirma?"
         )
-        if not confirmar:
+        if opcoes["enviar_email_real"]:
+            pergunta = (
+                "⚠ ATENÇÃO: esta execução vai mandar o e-mail de verdade pro cliente — "
+                "destinatário real, não é mais modo de teste. Isso não tem como desfazer.\n\n" + pergunta
+            )
+        if not messagebox.askyesno("Confirmar", pergunta):
             return
 
-        self.botao_executar.config(state="disabled")
+        self._iniciar_execucao(deal_id_derivado, data_carga_iso, opcoes)
+
+    # ------------------------------------------------------------------
+    # Compartilhado pelas duas abas
+    # ------------------------------------------------------------------
+
+    def _validar_id_e_data(self, campo_id: tk.Entry, campo_data: tk.Entry):
+        """Valida os campos Id/Data de uma aba. Retorna (deal_id_derivado,
+        bruto_data, data_carga_iso) ou None se algum campo for inválido
+        (já mostra o messagebox de erro antes de retornar None)."""
+        bruto_id = campo_id.get().strip()
+        if not bruto_id.isdigit():
+            messagebox.showerror("Id inválido", "Digite um único Id de documento derivado (só números).")
+            return None
+        deal_id_derivado = int(bruto_id)
+
+        bruto_data = campo_data.get().strip()
+        try:
+            data_carga_iso = datetime.strptime(bruto_data, "%d/%m/%Y").strftime("%Y-%m-%d")
+        except ValueError:
+            messagebox.showerror(
+                "Data inválida",
+                "Digite a data da planilha de carga no formato DD/MM/AAAA — ela monta o link do "
+                "checklist no e-mail; sem ela, o envio fica bloqueado.",
+            )
+            return None
+
+        return deal_id_derivado, bruto_data, data_carga_iso
+
+    def _iniciar_execucao(self, deal_id_derivado: int, data_carga_iso: str, opcoes: dict) -> None:
+        for botao in self.botoes_execucao:
+            botao.config(state="disabled")
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
@@ -494,12 +650,22 @@ class Interface:
         ).start()
         self.root.after(100, self.checar_fila)
 
+    def escrever_log(self, texto: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", texto + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def ao_clicar_gerenciar_arquivos(self) -> None:
+        JanelaGerenciarArquivos(self.root)
+
     def checar_fila(self) -> None:
         try:
             while True:
                 item = self.fila.get_nowait()
                 if item is FIM_DO_LOG:
-                    self.botao_executar.config(state="normal")
+                    for botao in self.botoes_execucao:
+                        botao.config(state="normal")
                     self.escrever_log("--- fim ---")
                     return
                 self.escrever_log(str(item))

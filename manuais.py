@@ -45,6 +45,21 @@ _EXATOS = {
     "ROÇAX1800": _arquivo("ROÇAX1800"),
 }
 
+# Todos os "slots" de manual que buscar_manual() sabe procurar — rótulo pra
+# exibição + caminho do arquivo esperado. Usado pela tela de gerenciamento
+# de arquivos (gerenciar_arquivos.py); não dá pra adicionar um manual fora
+# dessa lista só mudando o nome do arquivo — precisaria alterar as regras
+# de buscar_manual() acima também.
+MODELOS_MANUAL = list(_EXATOS.items()) + [
+    ("CBH 1 Eixo", _arquivo("CBH 1E")),
+    ("CBH 2 Eixos", _arquivo("CBH 2E")),
+    ("CBHM 1 Eixo", _arquivo("CBHM 1 EIXO")),
+    ("CBHM 2 Eixos", _arquivo("CBHM 2 EIXOS")),
+    ("FTC (genérico, qualquer um exceto FTC4300R)", _arquivo("FTC")),
+    ("FA 1 Eixo (genérico, qualquer FA... exceto FA5)", _arquivo("FA 1 EIXO")),
+    ("F 2 Eixos (genérico)", _arquivo("F 2 EIXOS")),
+]
+
 
 def buscar_manual(codigo_produto: str) -> Optional[EntradaManual]:
     """Retorna a EntradaManual do primeiro token de `codigo_produto` (o
