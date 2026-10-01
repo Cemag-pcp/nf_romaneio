@@ -124,7 +124,18 @@ EMAIL_COPIA_PEDIDOS = "vendas.pedidos@cemag.com.br"
 
 def _headers() -> dict:
     if not TOKEN:
-        raise RuntimeError("PLOOMES_TOKEN não configurado em NF_romaneio/.env")
+        caminho_env = BASE_DIR / ".env"
+        if not caminho_env.exists():
+            raise RuntimeError(
+                f"Arquivo .env não encontrado em: {caminho_env}\n"
+                "Causa comum: salvou como '.env.txt' sem perceber (o Windows esconde a extensão "
+                "por padrão) — confira no Explorer com 'Mostrar extensões de arquivo' ligado, ou "
+                "rode 'dir /a' nessa pasta pelo terminal. Copie .env.example para .env e preencha."
+            )
+        raise RuntimeError(
+            f"PLOOMES_TOKEN não configurado em {caminho_env} (arquivo existe, mas a variável "
+            "está vazia, ausente, ou com o nome escrito errado — confira linha por linha)."
+        )
     return {"User-Key": TOKEN}
 
 
