@@ -1,0 +1,79 @@
+"""
+Localiza o manual de montagem (PDF) de uma carreta a partir do ProductCode
+do Ploomes — os manuais em "MANUAIS/" agrupam por família + número de eixos
+(ex: "Manual - CBHM 2 EIXOS.pdf"), não por modelo exato como o catálogo de
+peças (ver catalogo_pecas.py). Regras confirmadas com o usuário:
+
+- CBHM...: token "2E" no código -> 2 eixos, senão -> 1 eixo.
+- CBH... (mas não CBHM...): mesma lógica, token "2E" -> 2 eixos, senão -> 1 eixo.
+- FTC4300R: manual próprio: qualquer outro código "FTC..." cai no genérico
+  "Manual - FTC.pdf".
+- FA...: sempre o manual "FA 1 EIXO" — EXCETO "FA5", que tem manual próprio.
+- FT10500-2E, CTH4500, ROÇAX1800: manual próprio, batem pelo código exato.
+- F... (não FTC, não FA, não FT10500-2E) com token "2E" -> "F 2 EIXOS". Sem
+  "2E" não tem manual mapeado (não existe "F 1 EIXO" na pasta) — devolve None.
+
+A ordem de checagem importa: primeiro os códigos exatos (FTC4300R, FA5,
+FT10500-2E, CTH4500, ROÇAX1800), depois os prefixos mais específicos
+(CBHM antes de CBH, FTC e FA antes do "F" genérico) — senão um código como
+"CBHM2000" cairia na regra de "CBH", ou "FTC6500" cairia na regra de "F 2E".
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+BASE_DIR = Path(__file__).resolve().parent
+PASTA_MANUAIS = BASE_DIR / "MANUAIS"
+
+
+@dataclass
+class EntradaManual:
+    modelo: str  # rótulo pra log/debug (ex: "CBHM 2E", "FTC4300R")
+    arquivo: Path
+
+
+def _arquivo(nome_sem_prefixo: str) -> Path:
+    return PASTA_MANUAIS / f"Manual - {nome_sem_prefixo}.pdf"
+
+
+_EXATOS = {
+    "FTC4300R": _arquivo("FTC4300R"),
+    "FA5": _arquivo("FA5"),
+    "FT10500-2E": _arquivo("FT10500-2E"),
+    "CTH4500": _arquivo("CTH4500"),
+    "ROÇAX1800": _arquivo("ROÇAX1800"),
+}
+
+
+def buscar_manual(codigo_produto: str) -> Optional[EntradaManual]:
+    """Retorna a EntradaManual do primeiro token de `codigo_produto` (o
+    modelo base), ou None se não bater com nenhuma regra conhecida."""
+    if not codigo_produto:
+        return None
+    tokens = codigo_produto.upper().split()
+    primeiro = tokens[0]
+    tem_2e = "2E" in tokens
+
+    if primeiro in _EXATOS:
+        return EntradaManual(modelo=primeiro, arquivo=_EXATOS[primeiro])
+
+    if primeiro.startswith("CBHM"):
+        modelo = "CBHM 2E" if tem_2e else "CBHM 1E"
+        nome = "CBHM 2 EIXOS" if tem_2e else "CBHM 1 EIXO"
+        return EntradaManual(modelo=modelo, arquivo=_arquivo(nome))
+
+    if primeiro.startswith("CBH"):
+        modelo = "CBH 2E" if tem_2e else "CBH 1E"
+        return EntradaManual(modelo=modelo, arquivo=_arquivo(modelo))
+
+    if primeiro.startswith("FTC"):
+        return EntradaManual(modelo="FTC", arquivo=_arquivo("FTC"))
+
+    if primeiro.startswith("FA"):
+        return EntradaManual(modelo="FA 1E", arquivo=_arquivo("FA 1 EIXO"))
+
+    if primeiro.startswith("F") and tem_2e:
+        return EntradaManual(modelo="F 2E", arquivo=_arquivo("F 2 EIXOS"))
+
+    return None
