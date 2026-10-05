@@ -16,6 +16,7 @@ porque a correspondência com o ProductCode do Ploomes é regra de código,
 não só o nome do arquivo.
 """
 
+import os
 import shutil
 import tkinter as tk
 from pathlib import Path
@@ -23,6 +24,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from catalogo_pecas import CATALOGO, PASTA_CATALOGO
 from manuais import MODELOS_MANUAL, PASTA_MANUAIS
+from termo_garantia import ARQUIVO_TERMO, PASTA_TERMO
 
 COR_PRESENTE = "#1a7a1a"
 COR_FALTANDO = "#a01a1a"
@@ -82,11 +84,44 @@ class JanelaGerenciarArquivos(tk.Toplevel):
 
         aba_catalogo = tk.Frame(notebook)
         aba_manuais = tk.Frame(notebook)
+        aba_termo = tk.Frame(notebook)
         notebook.add(aba_catalogo, text=f"Catálogo de Peças ({len(CATALOGO)})")
         notebook.add(aba_manuais, text=f"Manuais de Montagem ({len(MODELOS_MANUAL)})")
+        notebook.add(aba_termo, text="Termo de Garantia")
 
         self._montar_lista(aba_catalogo, [(c.modelo, c.arquivo) for c in CATALOGO], PASTA_CATALOGO)
         self._montar_lista(aba_manuais, MODELOS_MANUAL, PASTA_MANUAIS)
+        self._montar_termo(aba_termo)
+
+    def _montar_termo(self, pai: tk.Frame) -> None:
+        tk.Label(
+            pai,
+            text=(
+                "Este documento é anexado em TODO e-mail de NF+Romaneio. Sem ele, o envio fica "
+                "bloqueado. Pra editar: clique em 'Abrir pra editar', ajuste o PDF no programa de "
+                "sua preferência, salve, e depois use 'Adicionar/Substituir' pra trocar pelo arquivo "
+                "editado."
+            ),
+            wraplength=700,
+            justify="left",
+            anchor="w",
+            padx=10,
+            pady=10,
+        ).pack(fill="x")
+
+        linha_quadro = tk.Frame(pai)
+        linha_quadro.pack(fill="x", padx=6)
+        self._montar_linha(
+            linha_quadro,
+            "Termo de Garantia",
+            ARQUIVO_TERMO,
+            PASTA_TERMO,
+            abrir_para_editar=True,
+            aviso_remocao=(
+                "Sem o termo de garantia, NENHUM e-mail de NF+Romaneio será enviado. "
+                "Tem certeza?"
+            ),
+        )
 
     def _montar_lista(self, pai: tk.Frame, itens: list, pasta_destino: Path) -> None:
         cabecalho = tk.Frame(pai)
@@ -100,7 +135,15 @@ class JanelaGerenciarArquivos(tk.Toplevel):
         for modelo, caminho in itens:
             self._montar_linha(quadro.interior, modelo, caminho, pasta_destino)
 
-    def _montar_linha(self, pai: tk.Frame, modelo: str, caminho: Path, pasta_destino: Path) -> None:
+    def _montar_linha(
+        self,
+        pai: tk.Frame,
+        modelo: str,
+        caminho: Path,
+        pasta_destino: Path,
+        abrir_para_editar: bool = False,
+        aviso_remocao: str | None = None,
+    ) -> None:
         linha = tk.Frame(pai)
         linha.pack(fill="x", pady=1)
 
@@ -109,6 +152,7 @@ class JanelaGerenciarArquivos(tk.Toplevel):
         rotulo_status.pack(side="left")
         botao_remover = tk.Button(linha, text="Remover")
         botao_adicionar = tk.Button(linha, text="Adicionar/Substituir")
+        botao_abrir = tk.Button(linha, text="Abrir pra editar")
 
         def atualizar() -> None:
             if caminho.exists():
@@ -139,7 +183,8 @@ class JanelaGerenciarArquivos(tk.Toplevel):
             atualizar()
 
         def remover() -> None:
-            if not messagebox.askyesno("Remover arquivo", f"Remover o PDF de '{modelo}'?"):
+            pergunta = aviso_remocao or f"Remover o PDF de '{modelo}'?"
+            if not messagebox.askyesno("Remover arquivo", pergunta):
                 return
             try:
                 caminho.unlink()
@@ -148,9 +193,18 @@ class JanelaGerenciarArquivos(tk.Toplevel):
                 return
             atualizar()
 
+        def abrir() -> None:
+            if not caminho.exists():
+                messagebox.showerror("Arquivo não encontrado", f"Não existe nada em {caminho} pra abrir.")
+                return
+            os.startfile(caminho)
+
         botao_adicionar.config(command=adicionar)
         botao_remover.config(command=remover)
         botao_adicionar.pack(side="left", padx=(4, 2))
         botao_remover.pack(side="left")
+        if abrir_para_editar:
+            botao_abrir.config(command=abrir)
+            botao_abrir.pack(side="left", padx=(4, 0))
 
         atualizar()

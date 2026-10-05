@@ -99,6 +99,7 @@ from gerenciar_arquivos import JanelaGerenciarArquivos
 from main import executar_com_padroes, montar_link_checklist_carga, montar_simulacao_email
 from manuais import buscar_manual
 from pdf_compressor import comprimir_se_necessario
+from termo_garantia import ARQUIVO_TERMO
 from ploomes_api import (
     baixar_danfe_e_romaneio,
     buscar_deal,
@@ -288,6 +289,11 @@ def processar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, op
             arquivos_manual, problemas_manual = manuais_do_pedido()
             anexos += arquivos_manual
             problemas += problemas_manual
+
+            if ARQUIVO_TERMO.exists():
+                anexos.append(ARQUIVO_TERMO)
+            else:
+                problemas.append(f"termo de garantia não encontrado em {ARQUIVO_TERMO}")
 
             anexos = [comprimir_se_necessario(a) for a in anexos]
 
