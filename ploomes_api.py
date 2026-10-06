@@ -120,6 +120,7 @@ DEFAULT_USER_NOME_RESPONSAVEL_POS_VENDA = "Integração - App vendas"
 # cliente, além do Responsável que o Ploomes já preenche por padrão ao
 # clicar em "Enviar e-mail" na tela do Deal.
 EMAIL_COPIA_PEDIDOS = "vendas.pedidos@cemag.com.br"
+EMAIL_COPIA_ADICIONAL = "Sonia@cemag.com.br"
 
 
 def _headers() -> dict:

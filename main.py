@@ -47,6 +47,7 @@ import requests
 from ploomes_api import (
     DEFAULT_USER_ID_RESPONSAVEL_POS_VENDA,
     DEFAULT_USER_NOME_RESPONSAVEL_POS_VENDA,
+    EMAIL_COPIA_ADICIONAL,
     EMAIL_COPIA_PEDIDOS,
     FIELD_DATA_ENTREGA,
     FIELD_EMAIL_ENVIADO_REVENDA,
@@ -126,7 +127,7 @@ def montar_simulacao_email(deal_id: int, numero_nf, anexos: list, link_checklist
         link_checklist_carga=link_checklist_carga,
     )
 
-    cc = [responsavel["Email"] if responsavel else None, EMAIL_COPIA_PEDIDOS]
+    cc = [responsavel["Email"] if responsavel else None, EMAIL_COPIA_PEDIDOS, EMAIL_COPIA_ADICIONAL]
     cc = [e for e in cc if e]
 
     return {
