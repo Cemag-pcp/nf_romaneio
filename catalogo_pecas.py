@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from normalizacao import normalizar_codigo
+
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_CATALOGO = BASE_DIR / "CAT. PEÇAS"
 
@@ -46,7 +48,7 @@ def _montar_entrada(modelo_com_descricao: str) -> EntradaCatalogo:
         modelo, descricao = modelo_com_descricao.split(" - ", 1)
     else:
         modelo, descricao = modelo_com_descricao, ""
-    tokens_modelo = modelo.split()
+    tokens_modelo = normalizar_codigo(modelo).split()
     return EntradaCatalogo(
         modelo=modelo_com_descricao,
         primario=tokens_modelo[0],
@@ -89,18 +91,28 @@ def buscar_catalogo(codigo_produto: str, nome_produto: str = "") -> list:
     lista quando não dá pra desambiguar sozinho entre variantes do mesmo
     modelo base (usa `nome_produto`, o ProductName do Ploomes, como último
     critério de desempate)."""
-    if not codigo_produto:
+    tokens_codigo = normalizar_codigo(codigo_produto).split()
+    if not tokens_codigo:
         return []
-    tokens_codigo = codigo_produto.upper().split()
     primeiro_token = tokens_codigo[0]
 
-    candidatos = [c for c in CATALOGO if c.primario == primeiro_token]
+    # Variante de 2 eixos (marcador "2E") só casa se o código de fato tiver o
+    # "2E" — senão um CBH6 de 1 eixo cairia no catálogo "CBH6 2E".
+    siglas_no_codigo = {SIGLAS_VARIANTE[t] for t in tokens_codigo[1:] if t in SIGLAS_VARIANTE}
+
+    # Variante de outro tipo (ex: código CA=CAFEEIRA não pode receber o catálogo
+    # GRANELEIRA) é descartada — nunca anexa documento de variante errada.
+    candidatos = [
+        c for c in CATALOGO
+        if c.primario == primeiro_token
+        and (c.marcador != "2E" or "2E" in tokens_codigo)
+        and (c.palavra_chave is None or not siglas_no_codigo or c.palavra_chave in siglas_no_codigo)
+    ]
     if len(candidatos) <= 1:
         return candidatos
 
     # 1º desempate: sigla de variante (UG/GR/FO/CA) em qualquer token do código.
-    palavras_chave_no_codigo = {SIGLAS_VARIANTE[t] for t in tokens_codigo[1:] if t in SIGLAS_VARIANTE}
-    por_sigla = [c for c in candidatos if c.palavra_chave in palavras_chave_no_codigo]
+    por_sigla = [c for c in candidatos if c.palavra_chave in siglas_no_codigo]
     if len(por_sigla) == 1:
         return por_sigla
     restantes = por_sigla if por_sigla else candidatos

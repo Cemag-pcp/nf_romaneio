@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from normalizacao import normalizar_codigo
+
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_MANUAIS = BASE_DIR / "MANUAIS"
 
@@ -64,14 +66,16 @@ MODELOS_MANUAL = list(_EXATOS.items()) + [
 def buscar_manual(codigo_produto: str) -> Optional[EntradaManual]:
     """Retorna a EntradaManual do primeiro token de `codigo_produto` (o
     modelo base), ou None se não bater com nenhuma regra conhecida."""
-    if not codigo_produto:
+    tokens = normalizar_codigo(codigo_produto).split()
+    if not tokens:
         return None
-    tokens = codigo_produto.upper().split()
     primeiro = tokens[0]
     tem_2e = "2E" in tokens
 
-    if primeiro in _EXATOS:
-        return EntradaManual(modelo=primeiro, arquivo=_EXATOS[primeiro])
+    for chave, caminho in _EXATOS.items():
+        chave_tokens = normalizar_codigo(chave).split()
+        if tokens[: len(chave_tokens)] == chave_tokens:
+            return EntradaManual(modelo=chave, arquivo=caminho)
 
     if primeiro.startswith("CBHM"):
         modelo = "CBHM 2E" if tem_2e else "CBHM 1E"
