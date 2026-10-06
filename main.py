@@ -61,7 +61,6 @@ from ploomes_api import (
     buscar_deal,
     buscar_email_responsavel_deal,
     buscar_etapas_pipeline,
-    buscar_link_pesquisa_satisfacao_venda,
     buscar_negocio_derivado,
     buscar_usuarios,
     upsert_propriedade,
@@ -96,6 +95,7 @@ Atenciosamente,"""
 # um sufixo " - <número do pedido>" (ex.: "Ortigas-PresidenteDutraMA -
 # 106160118", confirmado em vários Deals) que NÃO aparece no link de
 # exemplo — por isso é removido antes de montar o parâmetro "cliente".
+URL_PESQUISA_SATISFACAO = "https://vendascemag.onrender.com/pesquisa1/{deal_id}/automacao"
 URL_BASE_CHECKLIST_CARGA = "https://www.cmgprod.com.br/expedicao/relatorios/impressao/"
 _SUFIXO_NUMERO_PEDIDO_RE = re.compile(r"\s*-\s*\d+\s*$")
 
@@ -118,7 +118,7 @@ def montar_simulacao_email(deal_id: int, numero_nf, anexos: list, link_checklist
     grava nem envia nada — só monta os dados pra visualização/validação."""
     contato = buscar_contato_deal(deal_id)
     responsavel = buscar_email_responsavel_deal(deal_id)
-    link_satisfacao = buscar_link_pesquisa_satisfacao_venda(deal_id) or "(sem link cadastrado para este Deal)"
+    link_satisfacao = URL_PESQUISA_SATISFACAO.format(deal_id=deal_id)
 
     primeiro_nome = contato["Name"].split()[0] if contato and contato.get("Name") else "Cliente"
     corpo = CORPO_EMAIL_NF_ROMANEIO.format(
