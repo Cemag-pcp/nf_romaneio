@@ -87,6 +87,9 @@ TEMPLATE_IDS_NF = (210492, 213964)
 FIELD_PDF_NF = 232083  # "PDF da NF (anexo)" — a DANFE
 FIELD_PDF_ROMANEIO = 232084  # "PDF do Romaneio (anexo)"
 
+# Campo de arquivo "Pedido (Anexo)" do Deal (FieldId 208606) — o pedido.pdf.
+FIELD_PEDIDO_ANEXO = 208606
+
 # FieldKey de cada campo acima — necessário para criar uma linha nova de
 # OtherProperties (quando o Deal ainda não tem uma para aquele FieldId).
 FIELD_KEYS = {
@@ -235,14 +238,15 @@ def buscar_anexo(attachment_id: int) -> Optional[dict]:
     return valores[0] if valores else None
 
 
-def baixar_anexo(attachment_id: int, pasta_destino: Path) -> Path:
-    """Baixa o arquivo de um Attachment e salva em pasta_destino/<FileName>.
+def baixar_anexo(attachment_id: int, pasta_destino: Path, nome_arquivo: Optional[str] = None) -> Path:
+    """Baixa o arquivo de um Attachment e salva em pasta_destino/<nome_arquivo>
+    (ou o FileName original do Ploomes, se nome_arquivo não for informado).
     Retorna o caminho do arquivo salvo."""
     anexo = buscar_anexo(attachment_id)
     if anexo is None:
         raise RuntimeError(f"Attachment {attachment_id} não encontrado.")
     pasta_destino.mkdir(parents=True, exist_ok=True)
-    caminho = pasta_destino / anexo["FileName"]
+    caminho = pasta_destino / (nome_arquivo or anexo["FileName"])
     resp = requests.get(anexo["Url"], timeout=60)
     resp.raise_for_status()
     caminho.write_bytes(resp.content)
@@ -268,6 +272,19 @@ def baixar_danfe_e_romaneio(deal_id: int, pasta_destino: Path) -> Optional[dict]
         "danfe": baixar_anexo(danfe_id, pasta_destino) if danfe_id else None,
         "romaneio": baixar_anexo(romaneio_id, pasta_destino) if romaneio_id else None,
     }
+
+
+def baixar_anexo_do_campo(deal_id: int, field_id: int, pasta_destino: Path, nome_arquivo: str) -> Optional[Path]:
+    """Baixa o anexo guardado num campo de arquivo (tipo Attachment) do Deal,
+    salvando como pasta_destino/nome_arquivo. Retorna None se o Deal não existir
+    ou o campo estiver vazio."""
+    deal = buscar_deal(deal_id)
+    if deal is None:
+        return None
+    prop = outra_propriedade(deal, field_id)
+    if not prop or not prop.get("AttachmentValueId"):
+        return None
+    return baixar_anexo(prop["AttachmentValueId"], pasta_destino, nome_arquivo)
 
 
 def buscar_email_responsavel_deal(deal_id: int) -> Optional[dict]:

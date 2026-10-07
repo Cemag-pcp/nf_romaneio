@@ -99,6 +99,7 @@ from gerenciar_arquivos import JanelaGerenciarArquivos
 from main import executar_com_padroes, montar_link_checklist_carga, montar_simulacao_email
 from manuais import buscar_manual
 from pdf_compressor import comprimir_se_necessario
+from pedido_confirmacao import baixar_pedido_e_confirmacao
 from termo_garantia import ARQUIVO_TERMO
 from ploomes_api import (
     baixar_danfe_e_romaneio,
@@ -377,6 +378,19 @@ def rodar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, opcoes
         fila.put(FIM_DO_LOG)
 
 
+def rodar_pedido_confirmacao(deal_id: int, fila: queue.Queue) -> None:
+    """Roda baixar_pedido_e_confirmacao() pra um Deal, com o log indo pra fila
+    da interface (mesmo padrão de rodar_um_documento())."""
+    log = fila.put
+    try:
+        sucesso = baixar_pedido_e_confirmacao(deal_id, log=log)
+        log(f"--- {'SUCESSO' if sucesso else 'INCOMPLETO'} ---")
+    except Exception as erro:
+        log(f"ERRO: {erro}")
+    finally:
+        fila.put(FIM_DO_LOG)
+
+
 class Interface:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -398,12 +412,15 @@ class Interface:
 
         aba_real = tk.Frame(self.notebook, padx=10, pady=10)
         aba_teste = tk.Frame(self.notebook, padx=10, pady=10)
+        aba_pedido = tk.Frame(self.notebook, padx=10, pady=10)
         self.notebook.add(aba_real, text="Modo real")
         self.notebook.add(aba_teste, text="Modo teste")
+        self.notebook.add(aba_pedido, text="Pedido + confirmação")
         self.notebook.select(aba_real)  # aba "Modo real" é a que abre por padrão
 
         self._montar_aba_real(aba_real)
         self._montar_aba_teste(aba_teste)
+        self._montar_aba_pedido(aba_pedido)
 
         self.log = scrolledtext.ScrolledText(quadro, width=90, height=22, state="disabled")
         self.log.pack(fill="both", expand=True, pady=(10, 0))
@@ -412,10 +429,13 @@ class Interface:
         self.root.bind("<Return>", lambda _evento: self._ao_pressionar_enter())
 
     def _ao_pressionar_enter(self) -> None:
-        if self.notebook.index(self.notebook.select()) == 0:
+        indice = self.notebook.index(self.notebook.select())
+        if indice == 0:
             self.ao_clicar_executar_real()
-        else:
+        elif indice == 1:
             self.ao_clicar_executar_teste()
+        else:
+            self.ao_clicar_executar_pedido()
 
     # ------------------------------------------------------------------
     # Aba "Modo real" — só Id + data; roda as 7 etapas completas, incluindo
@@ -615,7 +635,38 @@ class Interface:
         self._iniciar_execucao(deal_id_derivado, data_carga_iso, opcoes)
 
     # ------------------------------------------------------------------
-    # Compartilhado pelas duas abas
+    # Aba "Pedido + confirmação" — só o Id do Deal; baixa pedido.pdf e a
+    # confirmação do pedido para downloads/<Id>/ (ver pedido_confirmacao.py).
+    # ------------------------------------------------------------------
+
+    def _montar_aba_pedido(self, aba: tk.Frame) -> None:
+        tk.Label(aba, text="Id do Deal no Ploomes:").grid(row=0, column=0, sticky="w")
+        self.campo_deal_id_pedido = tk.Entry(aba, width=20)
+        self.campo_deal_id_pedido.grid(row=0, column=1, sticky="w", padx=(5, 0))
+
+        self.botao_executar_pedido = tk.Button(aba, text="Baixar", command=self.ao_clicar_executar_pedido)
+        self.botao_executar_pedido.grid(row=0, column=2, padx=(10, 0))
+        self.botoes_execucao.append(self.botao_executar_pedido)
+
+        tk.Label(
+            aba,
+            text=(
+                "Traz o pedido.pdf (campo 'Pedido (Anexo)' do Deal) e a confirmação do pedido para "
+                "downloads/<Id>/. Não altera nada no Ploomes."
+            ),
+            wraplength=560,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+    def ao_clicar_executar_pedido(self) -> None:
+        bruto_id = self.campo_deal_id_pedido.get().strip()
+        if not bruto_id.isdigit():
+            messagebox.showerror("Id inválido", "Digite o Id do Deal (só números).")
+            return
+        self._iniciar_execucao_generica(rodar_pedido_confirmacao, int(bruto_id))
+
+    # ------------------------------------------------------------------
+    # Compartilhado pelas abas
     # ------------------------------------------------------------------
 
     def _validar_id_e_data(self, campo_id: tk.Entry, campo_data: tk.Entry):
@@ -642,18 +693,23 @@ class Interface:
         return deal_id_derivado, bruto_data, data_carga_iso
 
     def _iniciar_execucao(self, deal_id_derivado: int, data_carga_iso: str, opcoes: dict) -> None:
+        self._iniciar_execucao_generica(
+            rodar_um_documento,
+            deal_id_derivado,
+            data_carga_iso,
+            opcoes,
+            mensagem_inicial=f"Iniciando fluxo para o documento {deal_id_derivado}...",
+        )
+
+    def _iniciar_execucao_generica(self, alvo, *args, mensagem_inicial: str | None = None) -> None:
         for botao in self.botoes_execucao:
             botao.config(state="disabled")
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
-        self.escrever_log(f"Iniciando fluxo para o documento {deal_id_derivado}...")
+        self.escrever_log(mensagem_inicial or f"Iniciando para o Deal {args[0]}...")
 
-        threading.Thread(
-            target=rodar_um_documento,
-            args=(deal_id_derivado, data_carga_iso, opcoes, self.fila),
-            daemon=True,
-        ).start()
+        threading.Thread(target=alvo, args=(*args, self.fila), daemon=True).start()
         self.root.after(100, self.checar_fila)
 
     def escrever_log(self, texto: str) -> None:
