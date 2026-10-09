@@ -99,7 +99,7 @@ from gerenciar_arquivos import JanelaGerenciarArquivos
 from main import executar_com_padroes, montar_link_checklist_carga, montar_simulacao_email
 from manuais import buscar_manual
 from pdf_compressor import comprimir_se_necessario
-from pedido_confirmacao import baixar_pedido_e_confirmacao
+from pedido_confirmacao import EMAIL_DESTINATARIOS_REAIS, baixar_pedido_e_confirmacao, montar_email_contabilidade
 from termo_garantia import ARQUIVO_TERMO
 from ploomes_api import (
     baixar_danfe_e_romaneio,
@@ -378,13 +378,33 @@ def rodar_um_documento(deal_id_derivado: int, data_carga_iso: str | None, opcoes
         fila.put(FIM_DO_LOG)
 
 
-def rodar_pedido_confirmacao(deal_id: int, fila: queue.Queue) -> None:
-    """Roda baixar_pedido_e_confirmacao() pra um Deal, com o log indo pra fila
-    da interface (mesmo padrão de rodar_um_documento())."""
+def rodar_pedido_confirmacao(deal_id: int, destinatarios: list, fila: queue.Queue) -> None:
+    """Roda baixar_pedido_e_confirmacao() pra um Deal e, se `destinatarios`
+    não for vazio, monta e manda o e-mail com o que foi baixado pra essa
+    lista (primeiro = "para", resto = "cc") — seja o e-mail de teste
+    digitado pelo usuário, seja pedido_confirmacao.EMAIL_DESTINATARIOS_REAIS
+    no envio definitivo. Log indo pra fila da interface (mesmo padrão de
+    rodar_um_documento())."""
     log = fila.put
     try:
-        sucesso = baixar_pedido_e_confirmacao(deal_id, log=log)
-        log(f"--- {'SUCESSO' if sucesso else 'INCOMPLETO'} ---")
+        baixar_pedido_e_confirmacao(deal_id, log=log)
+        if destinatarios:
+            email = montar_email_contabilidade(deal_id, destinatarios)
+            if not email["anexos"]:
+                log("--- ENVIO BLOQUEADO: nenhum anexo foi baixado pra esse Deal ---")
+            else:
+                destinatarios_fmt = ", ".join([email["para"], *email["cc"]])
+                log(f"--- enviando e-mail via SMTP pra {destinatarios_fmt} ---")
+                enviar_email(
+                    para=email["para"],
+                    cc=email["cc"],
+                    assunto=email["assunto"],
+                    corpo=email["corpo"],
+                    anexos=email["anexos"],
+                    modo_teste=False,
+                )
+                log(f"  E-mail enviado para {destinatarios_fmt}.")
+        log("--- FIM ---")
     except Exception as erro:
         log(f"ERRO: {erro}")
     finally:
@@ -653,20 +673,75 @@ class Interface:
             aba,
             text=(
                 "Resolve o negócio de origem do Deal derivado e traz proposta.pdf, o link de aceite "
-                "e um pedido_<número>.pdf pra cada pedido de venda do negócio (só se o Deal de origem "
-                "tiver o Código do ERP do Pedido preenchido) para downloads/<Id>/. A confirmação do "
-                "pedido e o desmembramento ainda não estão mapeados no Ploomes. Não altera nada no Ploomes."
+                "e um pedido_<número>.pdf pra cada pedido de venda do negócio que já tiver o Código "
+                "do ERP preenchido (no próprio Order) para downloads/<Id>/. A confirmação do pedido "
+                "e o desmembramento ainda não estão mapeados no Ploomes."
             ),
             wraplength=560,
             justify="left",
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+        quadro_email = tk.LabelFrame(aba, text="E-mail", padx=8, pady=5)
+        quadro_email.grid(row=2, column=0, columnspan=3, sticky="we", pady=(10, 0))
+
+        # Padrão (pedido do usuário 2026-10-09): já vem configurado pra mandar
+        # de verdade pros responsáveis — quem quiser testar troca o rádio e
+        # digita o e-mail de teste antes de clicar em "Baixar".
+        self.var_enviar_email_pedido = tk.BooleanVar(value=True)
+        self.var_modo_email_pedido = tk.StringVar(value="real")
+
+        tk.Checkbutton(
+            quadro_email,
+            text="Enviar e-mail via SMTP com o que foi baixado",
+            variable=self.var_enviar_email_pedido,
+        ).pack(anchor="w")
+
+        quadro_teste = tk.Frame(quadro_email)
+        quadro_teste.pack(anchor="w", padx=(20, 0), pady=(4, 0))
+        tk.Radiobutton(
+            quadro_teste, text="Teste — enviar pro e-mail:", variable=self.var_modo_email_pedido, value="teste"
+        ).pack(side="left")
+        self.campo_email_teste_pedido = tk.Entry(quadro_teste, width=30)
+        self.campo_email_teste_pedido.pack(side="left", padx=(5, 0))
+
+        tk.Radiobutton(
+            quadro_email,
+            text=f"⚠ Real — enviar pros responsáveis de verdade ({', '.join(EMAIL_DESTINATARIOS_REAIS)})",
+            variable=self.var_modo_email_pedido,
+            value="real",
+            fg="#a01a1a",
+        ).pack(anchor="w", padx=(20, 0))
 
     def ao_clicar_executar_pedido(self) -> None:
         bruto_id = self.campo_deal_id_pedido.get().strip()
         if not bruto_id.isdigit():
             messagebox.showerror("Id inválido", "Digite o Id do Deal (só números).")
             return
-        self._iniciar_execucao_generica(rodar_pedido_confirmacao, int(bruto_id))
+        deal_id = int(bruto_id)
+
+        destinatarios = []
+        if self.var_enviar_email_pedido.get():
+            modo = self.var_modo_email_pedido.get()
+            if modo == "real":
+                destinatarios = list(EMAIL_DESTINATARIOS_REAIS)
+                pergunta = (
+                    "⚠ ATENÇÃO: isso vai mandar o e-mail de VERDADE pra "
+                    f"{', '.join(destinatarios)} com os documentos do Deal {deal_id}. "
+                    "Isso não tem como desfazer. Confirma?"
+                )
+                if not messagebox.askyesno("Confirmar envio real", pergunta):
+                    return
+            else:
+                email_teste = self.campo_email_teste_pedido.get().strip()
+                if "@" not in email_teste:
+                    messagebox.showerror("E-mail inválido", "Digite o e-mail de teste que vai receber o envio.")
+                    return
+                destinatarios = [email_teste]
+                pergunta = f"Isso vai baixar os documentos do Deal {deal_id} e mandar o e-mail de teste pra {email_teste}. Confirma?"
+                if not messagebox.askyesno("Confirmar", pergunta):
+                    return
+
+        self._iniciar_execucao_generica(rodar_pedido_confirmacao, deal_id, destinatarios)
 
     # ------------------------------------------------------------------
     # Compartilhado pelas abas

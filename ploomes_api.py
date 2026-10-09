@@ -96,13 +96,21 @@ FIELD_NUMERO_NFE = 232082  # "Número da NFe" — o número de verdade da nota (
 # Campo de arquivo "Pedido (Anexo)" do Deal (FieldId 208606) — o pedido.pdf.
 FIELD_PEDIDO_ANEXO = 208606
 
-# "Código do ERP do Pedido" do DEAL (FieldId 209252, StringValue) — confirmado
-# pelo usuário (2026-10-09) como o campo-gate da automação "Pedido +
-# confirmação": só traz os pedidos de venda (Orders) do negócio se esse
-# campo estiver preenchido no Deal de origem. Existe um campo com o mesmo
-# nome no Order (FieldId 236923), mas esse sempre apareceu vazio nos
-# exemplos reais — não é esse que vale aqui.
+# "Código do ERP do Pedido" do DEAL (FieldId 209252, StringValue) — NÃO é
+# usado como filtro da automação "Pedido + confirmação" (ver
+# FIELD_CODIGO_ERP_PEDIDO_ORDER abaixo); fica só documentado aqui porque
+# tem o mesmo nome e já foi tentado como filtro por engano (2026-10-09): o
+# campo do Deal vem igual pra todos os pedidos do negócio, então não serve
+# pra decidir QUAL pedido específico já tem código no ERP.
 FIELD_CODIGO_ERP_PEDIDO = 209252
+
+# "Código do ERP do Pedido" do ORDER (FieldId 236923, guardado em
+# IntegerValue) — esse sim é o filtro de verdade: só manda pra contabilidade
+# o pedido de venda cujo PRÓPRIO Order tiver essa linha preenchida (ver
+# ploomes_api.codigo_erp_do_pedido). Confirmado com um caso real (2026-10-09):
+# do mesmo Deal, o Order 4241697 (sem a linha) não devia ter sido mandado,
+# só o 4241699 (IntegerValue=106252380).
+FIELD_CODIGO_ERP_PEDIDO_ORDER = 236923
 
 # FieldKey de cada campo acima — necessário para criar uma linha nova de
 # OtherProperties (quando o Deal ainda não tem uma para aquele FieldId).
@@ -354,18 +362,33 @@ def buscar_proposta_do_deal(deal_id: int) -> Optional[dict]:
 
 
 def buscar_pedidos_de_venda_do_deal(deal_id: int) -> list:
-    """Busca TODOS os Orders (Pedido de venda) vinculados ao Deal — um
-    negócio pode ter mais de um pedido de venda (ex: um por carreta/carga
-    desmembrada). Cada item tem o registro completo (Id, OrderNumber, Key,
-    DocumentUrl, TemplateId, ...). Lista vazia se o Deal não tiver nenhum."""
+    """Busca TODOS os Orders (Pedido de venda) vinculados ao Deal, com
+    OtherProperties expandido — um negócio pode ter mais de um pedido de
+    venda (ex: um por carreta/carga desmembrada), e nem todo Order tem o
+    "Código do ERP do Pedido" preenchido (ver FIELD_CODIGO_ERP_PEDIDO_ORDER).
+    Cada item tem o registro completo (Id, OrderNumber, Key, DocumentUrl,
+    TemplateId, OtherProperties, ...). Lista vazia se o Deal não tiver
+    nenhum."""
     resp = requests.get(
         f"{BASE_URL}/Orders",
-        params={"$filter": f"DealId eq {deal_id}", "$orderby": "OrderNumber"},
+        params={"$filter": f"DealId eq {deal_id}", "$expand": "OtherProperties", "$orderby": "OrderNumber"},
         headers=_headers(),
         timeout=30,
     )
     resp.raise_for_status()
     return resp.json().get("value", [])
+
+
+def codigo_erp_do_pedido(pedido: dict) -> Optional[int]:
+    """Lê o "Código do ERP do Pedido" DO PRÓPRIO ORDER (FieldId 236923,
+    guardado em IntegerValue — NÃO StringValue, confirmado 2026-10-09 depois
+    que o campo do Deal (209252) deixou passar um pedido sem código: o Order
+    4241697 não tinha a linha; o 4241699 tinha, com IntegerValue=106252380).
+    Retorna None se o Order não tiver essa linha preenchida — é esse o
+    filtro de verdade pra saber se aquele pedido específico já está
+    sincronizado com o ERP e vale pra mandar pra contabilidade."""
+    prop = outra_propriedade(pedido, FIELD_CODIGO_ERP_PEDIDO_ORDER)
+    return prop["IntegerValue"] if prop else None
 
 
 def montar_link_documento_publico(registro: dict, entidade: str) -> Optional[str]:

@@ -7,11 +7,11 @@ seu próprio arquivo:
   - proposta.pdf — Quotes.DocumentUrl.
   - pedido_<OrderNumber>.pdf — Orders.DocumentUrl, UM arquivo POR Order do
     negócio (um negócio pode ter mais de um pedido de venda — ex: um por
-    carreta/carga desmembrada). Só são trazidos se o Deal de origem tiver o
-    campo "Código do ERP do Pedido" (FIELD_CODIGO_ERP_PEDIDO, no Deal, NÃO
-    no Order — confirmado pelo usuário 2026-10-09) preenchido; esse campo
-    funciona como "gate": sinaliza que o negócio já está sincronizado com o
-    ERP e os pedidos de venda já valem pra mandar pra contabilidade.
+    carreta/carga desmembrada) — mas SÓ dos Orders cujo PRÓPRIO "Código do
+    ERP do Pedido" (FIELD_CODIGO_ERP_PEDIDO_ORDER, no Order, não no Deal —
+    corrigido 2026-10-09 depois que o filtro por Deal deixou passar um
+    pedido sem código) estiver preenchido; os demais são pulados e avisados
+    no log, não entram no e-mail.
   - link_aceite.txt — link público de aceite da proposta, montado com
     Quotes.Key: https://documents.ploomes.com/?k=<Key>&entity=quote
     (formato confirmado pelo usuário com um link real do Ploomes).
@@ -29,13 +29,12 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ploomes_api import (
-    FIELD_CODIGO_ERP_PEDIDO,
     baixar_arquivo_de_url,
     buscar_negocio_de_origem,
     buscar_pedidos_de_venda_do_deal,
     buscar_proposta_do_deal,
+    codigo_erp_do_pedido,
     montar_link_documento_publico,
-    outra_propriedade,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -49,14 +48,28 @@ NOME_DESMEMBRAMENTO = "desmembramento.pdf"
 CONFIRMACAO_MAPEADA = False
 DESMEMBRAMENTO_MAPEADO = False
 
+# Destinatários de verdade do envio definitivo (confirmado pelo usuário
+# 2026-10-09) — os responsáveis que devem receber o e-mail pra valer.
+EMAIL_DESTINATARIOS_REAIS = ["vendas.pedidos@cemag.com.br", "faturamento@cemag.com.br"]
+
+CORPO_EMAIL_PEDIDO_CONFIRMACAO = """Prezados!
+
+Formalizamos que o pedido foi confirmado.
+Segue proposta e pedido(s) de venda em anexo.
+
+Link de aceite da proposta: {link_aceite}"""
+
 
 def baixar_pedido_e_confirmacao(deal_id_derivado: int, log: Callable[[str], None] = print) -> bool:
     """Baixa proposta, pedido(s) de venda e o link de aceite do negócio de
     origem do Deal derivado informado, salvando cada um em seu próprio
-    arquivo dentro de downloads/<deal_id_derivado>/. Retorna True se todos
-    os documentos já mapeados foram baixados; False se algum faltou (Deal
-    inexistente, código do ERP não preenchido, Quote/Order sem DocumentUrl,
-    ou os itens ainda não mapeados: confirmação e desmembramento)."""
+    arquivo dentro de downloads/<deal_id_derivado>/. Só baixa o pedido de
+    venda cujo PRÓPRIO Order tiver o Código do ERP preenchido — os demais
+    são pulados (não é erro, só ainda não sincronizaram com o ERP). Retorna
+    True se todos os documentos já mapeados foram baixados; False se algum
+    faltou (Deal inexistente, nenhum pedido com Código do ERP, Quote/Order
+    sem DocumentUrl, ou os itens ainda não mapeados: confirmação e
+    desmembramento)."""
     pasta = BASE_DIR / "downloads" / str(deal_id_derivado)
     concluido = True
 
@@ -83,27 +96,29 @@ def baixar_pedido_e_confirmacao(deal_id_derivado: int, log: Callable[[str], None
             log("  link de aceite não encontrado (Quote sem Key).")
             concluido = False
 
-    prop_codigo_erp = outra_propriedade(origem, FIELD_CODIGO_ERP_PEDIDO)
-    codigo_erp = prop_codigo_erp["StringValue"] if prop_codigo_erp else None
-    if not codigo_erp:
-        log("  Código do ERP do Pedido não preenchido no Deal de origem — pedido(s) de venda NÃO baixados.")
+    pedidos = buscar_pedidos_de_venda_do_deal(origem_id)
+    if not pedidos:
+        log("  Nenhum pedido de venda (Order) encontrado nesse negócio.")
         concluido = False
     else:
-        log(f"  Código do ERP do Pedido: {codigo_erp}")
-        pedidos = buscar_pedidos_de_venda_do_deal(origem_id)
-        if not pedidos:
-            log("  Nenhum pedido de venda (Order) encontrado nesse negócio.")
+        baixados = 0
+        for pedido in pedidos:
+            numero = pedido.get("OrderNumber")
+            codigo_erp = codigo_erp_do_pedido(pedido)
+            if codigo_erp is None:
+                log(f"  pedido {numero}: sem Código do ERP preenchido — NÃO baixado (ainda não sincronizado com o ERP).")
+                continue
+            if not pedido.get("DocumentUrl"):
+                log(f"  pedido {numero} (ERP {codigo_erp}) sem DocumentUrl — pulado.")
+                concluido = False
+                continue
+            nome_arquivo = f"pedido_{numero}.pdf" if numero else f"pedido_{pedido['Id']}.pdf"
+            caminho = baixar_arquivo_de_url(pedido["DocumentUrl"], pasta, nome_arquivo)
+            log(f"  {nome_arquivo} salvo em: {caminho} (ERP {codigo_erp})")
+            baixados += 1
+        if baixados == 0:
+            log("  Nenhum pedido de venda com Código do ERP preenchido — nada baixado.")
             concluido = False
-        else:
-            for pedido in pedidos:
-                numero = pedido.get("OrderNumber")
-                if not pedido.get("DocumentUrl"):
-                    log(f"  pedido {numero} sem DocumentUrl — pulado.")
-                    concluido = False
-                    continue
-                nome_arquivo = f"pedido_{numero}.pdf" if numero else f"pedido_{pedido['Id']}.pdf"
-                caminho = baixar_arquivo_de_url(pedido["DocumentUrl"], pasta, nome_arquivo)
-                log(f"  {nome_arquivo} salvo em: {caminho}")
 
     if not CONFIRMACAO_MAPEADA:
         log("  confirmação do pedido: ainda não mapeada no Ploomes — não baixada.")
@@ -114,3 +129,37 @@ def baixar_pedido_e_confirmacao(deal_id_derivado: int, log: Callable[[str], None
         concluido = False
 
     return concluido
+
+
+def montar_email_contabilidade(deal_id_derivado: int, destinatarios: list) -> dict:
+    """Monta (sem enviar) o e-mail a partir do que já foi baixado em
+    downloads/<deal_id_derivado>/ por baixar_pedido_e_confirmacao() — rode
+    essa função antes. Anexa proposta.pdf e todo pedido_*.pdf encontrado na
+    pasta; o link de aceite entra no corpo (lido de link_aceite.txt, se
+    existir). `destinatarios` é a lista de e-mails que vão receber (o
+    primeiro como "para", o resto como "cc") — passe EMAIL_DESTINATARIOS_REAIS
+    pro envio definitivo, ou uma lista com o e-mail de teste informado pelo
+    usuário. Retorna {"para", "cc", "assunto", "corpo", "anexos"}; "anexos"
+    vem vazio se a pasta não existir ou não tiver nada baixado ainda."""
+    pasta = BASE_DIR / "downloads" / str(deal_id_derivado)
+
+    anexos = []
+    proposta = pasta / NOME_PROPOSTA
+    if proposta.exists():
+        anexos.append(proposta)
+    anexos += sorted(pasta.glob("pedido_*.pdf")) if pasta.exists() else []
+
+    link_aceite_arquivo = pasta / NOME_LINK_ACEITE
+    link_aceite = (
+        link_aceite_arquivo.read_text(encoding="utf-8").strip()
+        if link_aceite_arquivo.exists()
+        else "(link de aceite não disponível)"
+    )
+
+    return {
+        "para": destinatarios[0],
+        "cc": destinatarios[1:],
+        "assunto": f"Pedido confirmado - Deal {deal_id_derivado}",
+        "corpo": CORPO_EMAIL_PEDIDO_CONFIRMACAO.format(link_aceite=link_aceite),
+        "anexos": anexos,
+    }
