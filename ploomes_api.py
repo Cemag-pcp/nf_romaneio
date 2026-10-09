@@ -41,8 +41,13 @@ completed"} — nesse caso o PATCH do StageId não tem efeito nenhum.
 O DANFE (PDF da NF) de um Deal não é um OtherProperty do Deal — é um anexo
 de um Document (entidade separada, EntityId "document_"), ligado via
 Document.DealId. buscar_numero_nf_do_deal() busca esse Document (filtrando
-por TemplateId, o "Modelo" = NF) e devolve o DocumentNumber ("Número"),
-usado como valor de busca ("Chave de Criação") no relatório do Innovaro.
+por TemplateId, o "Modelo" = NF) e devolve o valor do campo "Número da NFe"
+(FIELD_NUMERO_NFE) — o número de verdade da nota fiscal (ex: "000031727").
+NÃO é o Document.DocumentNumber: esse é um identificador interno do Ploomes
+(coincide com o nome dos arquivos Danfe_<DocumentNumber>.pdf /
+Romaneio_<DocumentNumber>.pdf), mas é o número do pedido, não o da NF-e —
+confirmado após o usuário apontar que o assunto do e-mail estava saindo com
+o número errado (2026-10-09).
 """
 
 import os
@@ -86,6 +91,7 @@ TEMPLATE_IDS_NF = (210492, 213964)
 # (confirmado via /Fields — mesmos em ambos os TEMPLATE_IDS_NF).
 FIELD_PDF_NF = 232083  # "PDF da NF (anexo)" — a DANFE
 FIELD_PDF_ROMANEIO = 232084  # "PDF do Romaneio (anexo)"
+FIELD_NUMERO_NFE = 232082  # "Número da NFe" — o número de verdade da nota (ex: "000031727")
 
 # Campo de arquivo "Pedido (Anexo)" do Deal (FieldId 208606) — o pedido.pdf.
 FIELD_PEDIDO_ANEXO = 208606
@@ -189,12 +195,17 @@ def outra_propriedade_documento(documento: dict, field_id: int) -> Optional[dict
     return None
 
 
-def buscar_numero_nf_do_deal(deal_id: int) -> Optional[int]:
-    """Busca o DocumentNumber ('Número') do Document modelo NF mais atual
-    vinculado ao Deal — o mesmo valor usado no nome do PDF da DANFE
-    (ex: Danfe_103894998.pdf). Retorna None se o Deal não tiver nenhum."""
+def buscar_numero_nf_do_deal(deal_id: int) -> Optional[str]:
+    """Busca o "Número da NFe" (FIELD_NUMERO_NFE) do Document modelo NF mais
+    atual vinculado ao Deal — o número de verdade da nota fiscal (ex:
+    "000031727"). NÃO é o Document.DocumentNumber (esse é o número do
+    pedido, usado só no nome dos arquivos Danfe_<...>.pdf/Romaneio_<...>.pdf).
+    Retorna None se o Deal não tiver Document NF, ou se o campo estiver vazio."""
     documento = buscar_documento_nf_do_deal(deal_id)
-    return documento["DocumentNumber"] if documento else None
+    if documento is None:
+        return None
+    prop_numero_nfe = outra_propriedade_documento(documento, FIELD_NUMERO_NFE)
+    return prop_numero_nfe["StringValue"] if prop_numero_nfe else None
 
 
 def buscar_produtos_do_pedido(deal_id: int) -> list:
@@ -263,12 +274,13 @@ def baixar_danfe_e_romaneio(deal_id: int, pasta_destino: Path) -> Optional[dict]
 
     prop_danfe = outra_propriedade_documento(documento, FIELD_PDF_NF)
     prop_romaneio = outra_propriedade_documento(documento, FIELD_PDF_ROMANEIO)
+    prop_numero_nfe = outra_propriedade_documento(documento, FIELD_NUMERO_NFE)
 
     danfe_id = prop_danfe["AttachmentValueId"] if prop_danfe else None
     romaneio_id = prop_romaneio["AttachmentValueId"] if prop_romaneio else None
 
     return {
-        "numero_nf": documento["DocumentNumber"],
+        "numero_nf": prop_numero_nfe["StringValue"] if prop_numero_nfe else None,
         "danfe": baixar_anexo(danfe_id, pasta_destino) if danfe_id else None,
         "romaneio": baixar_anexo(romaneio_id, pasta_destino) if romaneio_id else None,
     }

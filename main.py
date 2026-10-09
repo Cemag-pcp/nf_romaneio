@@ -133,7 +133,7 @@ def montar_simulacao_email(deal_id: int, numero_nf, anexos: list, link_checklist
     return {
         "para": contato["Email"] if contato and contato.get("Email") else "(Contato sem e-mail cadastrado)",
         "cc": cc,
-        "assunto": f"Pedido Cemag - NF e Romaneio de Carga - NF-e: {numero_nf if numero_nf else '(sem NF encontrada para este Deal)'}",
+        "assunto": f"NF e Romaneio de Carga - NF-e: {numero_nf if numero_nf else '(sem NF encontrada para este Deal)'}",
         "corpo": corpo,
         "anexos": anexos,
     }
