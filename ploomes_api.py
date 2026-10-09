@@ -96,6 +96,14 @@ FIELD_NUMERO_NFE = 232082  # "Número da NFe" — o número de verdade da nota (
 # Campo de arquivo "Pedido (Anexo)" do Deal (FieldId 208606) — o pedido.pdf.
 FIELD_PEDIDO_ANEXO = 208606
 
+# "Código do ERP do Pedido" do DEAL (FieldId 209252, StringValue) — confirmado
+# pelo usuário (2026-10-09) como o campo-gate da automação "Pedido +
+# confirmação": só traz os pedidos de venda (Orders) do negócio se esse
+# campo estiver preenchido no Deal de origem. Existe um campo com o mesmo
+# nome no Order (FieldId 236923), mas esse sempre apareceu vazio nos
+# exemplos reais — não é esse que vale aqui.
+FIELD_CODIGO_ERP_PEDIDO = 209252
+
 # FieldKey de cada campo acima — necessário para criar uma linha nova de
 # OtherProperties (quando o Deal ainda não tem uma para aquele FieldId).
 FIELD_KEYS = {
@@ -297,6 +305,87 @@ def baixar_anexo_do_campo(deal_id: int, field_id: int, pasta_destino: Path, nome
     if not prop or not prop.get("AttachmentValueId"):
         return None
     return baixar_anexo(prop["AttachmentValueId"], pasta_destino, nome_arquivo)
+
+
+# Automação "Pedido + confirmação" (pedido_confirmacao.py): a proposta e o
+# pedido de venda NÃO ficam em campo de arquivo do Deal — são PDFs gerados
+# por template em duas entidades próprias do Ploomes:
+#   - Quotes (a Proposta) — filtra por DealId, usa o campo DocumentUrl.
+#   - Orders (o Pedido de venda) — mesma coisa, TemplateId 216826 "Pedido de
+#     venda - Pós" nos casos vistos (confirmado no Deal 17140872/Order 4241698).
+# Os dois ficam no Deal de ORIGEM (OriginDealId), não no Deal derivado que o
+# usuário digita na interface (confirmado 2026-10-09) — por isso
+# buscar_negocio_de_origem() resolve essa cadeia primeiro.
+#
+# O link do aceite que o cliente deu na proposta é montado com o campo `Key`
+# da Quote: "https://documents.ploomes.com/?k=<Key>&entity=quote" — formato
+# confirmado pelo usuário com um link real do Ploomes (2026-10-09). O mesmo
+# padrão deve valer para o Order com entity=order, mas isso ainda não foi
+# confirmado na tela do Ploomes.
+URL_DOCUMENTO_PUBLICO = "https://documents.ploomes.com/?k={key}&entity={entidade}"
+
+
+def buscar_negocio_de_origem(deal_id: int) -> Optional[dict]:
+    """Segue deal['OriginDealId'] e devolve o Deal de origem (onde ficam a
+    Proposta e o Pedido de venda). Se o Deal não tiver origem (já é ele
+    mesmo o de origem), devolve o próprio Deal. Retorna None se `deal_id`
+    não existir."""
+    deal = buscar_deal(deal_id)
+    if deal is None:
+        return None
+    if not deal.get("OriginDealId"):
+        return deal
+    return buscar_deal(deal["OriginDealId"]) or deal
+
+
+def buscar_proposta_do_deal(deal_id: int) -> Optional[dict]:
+    """Busca a Quote (Proposta) mais atual vinculada ao Deal. Retorna o
+    registro completo (Id, Key, DocumentUrl, ExternallyAccepted, ...) ou
+    None se o Deal não tiver nenhuma."""
+    resp = requests.get(
+        f"{BASE_URL}/Quotes",
+        params={"$filter": f"DealId eq {deal_id}", "$orderby": "Date desc"},
+        headers=_headers(),
+        timeout=30,
+    )
+    resp.raise_for_status()
+    valores = resp.json().get("value", [])
+    return valores[0] if valores else None
+
+
+def buscar_pedidos_de_venda_do_deal(deal_id: int) -> list:
+    """Busca TODOS os Orders (Pedido de venda) vinculados ao Deal — um
+    negócio pode ter mais de um pedido de venda (ex: um por carreta/carga
+    desmembrada). Cada item tem o registro completo (Id, OrderNumber, Key,
+    DocumentUrl, TemplateId, ...). Lista vazia se o Deal não tiver nenhum."""
+    resp = requests.get(
+        f"{BASE_URL}/Orders",
+        params={"$filter": f"DealId eq {deal_id}", "$orderby": "OrderNumber"},
+        headers=_headers(),
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json().get("value", [])
+
+
+def montar_link_documento_publico(registro: dict, entidade: str) -> Optional[str]:
+    """Monta o link público de visualização/aceite de uma Quote ou Order
+    (entidade="quote" ou "order") a partir do seu campo Key. None se não
+    tiver Key."""
+    chave = registro.get("Key")
+    return URL_DOCUMENTO_PUBLICO.format(key=chave, entidade=entidade) if chave else None
+
+
+def baixar_arquivo_de_url(url: str, pasta_destino: Path, nome_arquivo: str) -> Path:
+    """Baixa um arquivo de uma URL direta (ex: Quotes/Orders.DocumentUrl, que
+    já aponta pro blob storage do Ploomes sem precisar passar pela entidade
+    Attachments) e salva em pasta_destino/nome_arquivo."""
+    pasta_destino.mkdir(parents=True, exist_ok=True)
+    caminho = pasta_destino / nome_arquivo
+    resp = requests.get(url, timeout=60)
+    resp.raise_for_status()
+    caminho.write_bytes(resp.content)
+    return caminho
 
 
 def buscar_email_responsavel_deal(deal_id: int) -> Optional[dict]:

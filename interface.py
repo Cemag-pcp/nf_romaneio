@@ -635,12 +635,13 @@ class Interface:
         self._iniciar_execucao(deal_id_derivado, data_carga_iso, opcoes)
 
     # ------------------------------------------------------------------
-    # Aba "Pedido + confirmação" — só o Id do Deal; baixa pedido.pdf e a
-    # confirmação do pedido para downloads/<Id>/ (ver pedido_confirmacao.py).
+    # Aba "Pedido + confirmação" (envio pra contabilidade) — só o Id do Deal
+    # DERIVADO; resolve o negócio de origem e baixa proposta, pedido de
+    # venda e o link de aceite para downloads/<Id>/ (ver pedido_confirmacao.py).
     # ------------------------------------------------------------------
 
     def _montar_aba_pedido(self, aba: tk.Frame) -> None:
-        tk.Label(aba, text="Id do Deal no Ploomes:").grid(row=0, column=0, sticky="w")
+        tk.Label(aba, text="Id do Deal derivado no Ploomes:").grid(row=0, column=0, sticky="w")
         self.campo_deal_id_pedido = tk.Entry(aba, width=20)
         self.campo_deal_id_pedido.grid(row=0, column=1, sticky="w", padx=(5, 0))
 
@@ -651,8 +652,10 @@ class Interface:
         tk.Label(
             aba,
             text=(
-                "Traz o pedido.pdf (campo 'Pedido (Anexo)' do Deal) e a confirmação do pedido para "
-                "downloads/<Id>/. Não altera nada no Ploomes."
+                "Resolve o negócio de origem do Deal derivado e traz proposta.pdf, o link de aceite "
+                "e um pedido_<número>.pdf pra cada pedido de venda do negócio (só se o Deal de origem "
+                "tiver o Código do ERP do Pedido preenchido) para downloads/<Id>/. A confirmação do "
+                "pedido e o desmembramento ainda não estão mapeados no Ploomes. Não altera nada no Ploomes."
             ),
             wraplength=560,
             justify="left",
