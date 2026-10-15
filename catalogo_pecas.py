@@ -60,9 +60,11 @@ def _montar_entrada(modelo_com_descricao: str) -> EntradaCatalogo:
 
 _MODELOS = [
     "CBH5 - USO GERAL",
+    "CBH6 - FORRAGEIRA",
     "CBH6 2E - FORRAGEIRA",
     "CBH6R - FORRAGEIRA",
     "CBH7 - USO GERAL",
+    "CBH7 2E - FORRAGEIRA",
     "CBHM2000",
     "CBHM3000",
     "CBHM3500 - USO GERAL",
@@ -80,6 +82,7 @@ _MODELOS = [
     "FA2A M23",
     "FTC4300R",
     "FTC6500",
+    "FTC6500R",
 ]
 
 CATALOGO = [_montar_entrada(m) for m in _MODELOS]
