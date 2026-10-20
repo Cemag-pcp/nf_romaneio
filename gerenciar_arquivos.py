@@ -2,18 +2,27 @@
 Tela (Toplevel) pra gerenciar os PDFs de catálogo de peças e manual de
 montagem usados pelas Etapas 4/5 do fluxo principal (interface.py).
 
-NÃO deixa o usuário digitar um nome de arquivo livre: cada catálogo/manual
-só é reconhecido pela busca (catalogo_pecas.buscar_catalogo /
-manuais.buscar_manual) se o nome do arquivo for EXATAMENTE um dos que essas
-duas regras sabem procurar — ver os docstrings delas. Por isso esta tela
-lista os modelos conhecidos (catalogo_pecas.CATALOGO / manuais.MODELOS_MANUAL,
-já com os caminhos certos) e só permite adicionar (copiar um PDF escolhido
-pro nome certo), substituir, ou remover — nunca escolher o nome.
+NÃO deixa o usuário digitar um nome de arquivo livre pros modelos JÁ
+conhecidos: cada catálogo/manual só é reconhecido pela busca
+(catalogo_pecas.buscar_catalogo / manuais.buscar_manual) se o nome do
+arquivo for EXATAMENTE um dos que essas duas regras sabem procurar — ver os
+docstrings delas. Por isso a lista de modelos conhecidos (catalogo_pecas.CATALOGO
+/ manuais.MODELOS_MANUAL, já com os caminhos certos) só permite adicionar
+(copiar um PDF escolhido pro nome certo), substituir, ou remover — nunca
+escolher o nome.
 
-Adicionar um modelo totalmente NOVO (que essas listas ainda não conhecem)
-não é possível por aqui — isso exige editar catalogo_pecas.py/manuais.py,
-porque a correspondência com o ProductCode do Ploomes é regra de código,
-não só o nome do arquivo.
+Adicionar um modelo CATALOGO NOVO (que catalogo_pecas.py ainda não conhece)
+é feito pelo botão "Adicionar modelo novo" (pedido do usuário 2026-10-20) —
+um diálogo estruturado monta o nome certo (modelo base + eixos + variante)
+e chama catalogo_pecas.adicionar_modelo_customizado(), que grava em
+modelos_customizados.json (fora do código) e já atualiza a busca na hora,
+sem precisar reiniciar o app.
+
+Manuais de montagem NÃO têm esse botão: manuais.buscar_manual() usa regras
+fixas de família/eixos no código (CBHM 1E/2E, CBH 1E/2E, FTC genérico, FA
+genérico, F 2E — ver docstring de manuais.py), não uma lista de modelos
+como o catálogo — não dá pra generalizar "adicionar modelo novo" do mesmo
+jeito sem risco de a regra nova colidir com alguma das fixas.
 """
 
 import os
@@ -22,7 +31,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from catalogo_pecas import CATALOGO, PASTA_CATALOGO
+import catalogo_pecas
+from catalogo_pecas import CATALOGO, PASTA_CATALOGO, SIGLAS_VARIANTE
 from manuais import MODELOS_MANUAL, PASTA_MANUAIS
 from termo_garantia import ARQUIVO_TERMO, PASTA_TERMO
 
@@ -89,7 +99,10 @@ class JanelaGerenciarArquivos(tk.Toplevel):
         notebook.add(aba_manuais, text=f"Manuais de Montagem ({len(MODELOS_MANUAL)})")
         notebook.add(aba_termo, text="Termo de Garantia")
 
-        self._montar_lista(aba_catalogo, [(c.modelo, c.arquivo) for c in CATALOGO], PASTA_CATALOGO)
+        self._montar_lista(
+            aba_catalogo, [(c.modelo, c.arquivo) for c in CATALOGO], PASTA_CATALOGO,
+            permitir_adicionar_modelo=True,
+        )
         self._montar_lista(aba_manuais, MODELOS_MANUAL, PASTA_MANUAIS)
         self._montar_termo(aba_termo)
 
@@ -123,7 +136,9 @@ class JanelaGerenciarArquivos(tk.Toplevel):
             ),
         )
 
-    def _montar_lista(self, pai: tk.Frame, itens: list, pasta_destino: Path) -> None:
+    def _montar_lista(
+        self, pai: tk.Frame, itens: list, pasta_destino: Path, permitir_adicionar_modelo: bool = False
+    ) -> None:
         cabecalho = tk.Frame(pai)
         cabecalho.pack(fill="x", padx=6, pady=(6, 2))
         tk.Label(cabecalho, text="Modelo", width=42, anchor="w", font=("", 9, "bold")).pack(side="left")
@@ -134,6 +149,98 @@ class JanelaGerenciarArquivos(tk.Toplevel):
 
         for modelo, caminho in itens:
             self._montar_linha(quadro.interior, modelo, caminho, pasta_destino)
+
+        if permitir_adicionar_modelo:
+            linha_novo = tk.Frame(pai)
+            linha_novo.pack(fill="x", padx=6, pady=(0, 8))
+            tk.Button(
+                linha_novo,
+                text="+ Adicionar modelo novo...",
+                command=lambda: self._abrir_dialogo_novo_modelo(quadro.interior, pasta_destino),
+            ).pack(side="left")
+
+    def _abrir_dialogo_novo_modelo(self, pai_lista: tk.Frame, pasta_destino: Path) -> None:
+        dialogo = tk.Toplevel(self)
+        dialogo.title("Adicionar modelo novo ao catálogo")
+        dialogo.geometry("420x260")
+        dialogo.transient(self)
+        dialogo.grab_set()
+
+        quadro = tk.Frame(dialogo, padx=14, pady=14)
+        quadro.pack(fill="both", expand=True)
+
+        tk.Label(
+            quadro,
+            text=(
+                "O 'Modelo base' é o início do código do produto no Ploomes (ex.: CBH8, FTC5000). "
+                "Marque '2 eixos' e/ou escolha a variante só se existirem mais de um catálogo pra "
+                "esse mesmo modelo base."
+            ),
+            wraplength=390,
+            justify="left",
+        ).pack(fill="x", pady=(0, 10))
+
+        tk.Label(quadro, text="Modelo base (ex.: CBH8):", anchor="w").pack(fill="x")
+        campo_modelo = tk.Entry(quadro)
+        campo_modelo.pack(fill="x", pady=(2, 10))
+        campo_modelo.focus()
+
+        var_2eixos = tk.BooleanVar(value=False)
+        tk.Checkbutton(quadro, text="2 eixos (2E)", variable=var_2eixos).pack(anchor="w")
+
+        tk.Label(quadro, text="Variante (opcional):", anchor="w").pack(fill="x", pady=(10, 2))
+        var_variante = tk.StringVar(value="(nenhuma)")
+        opcoes_variante = ["(nenhuma)"] + sorted(SIGLAS_VARIANTE.values())
+        ttk.Combobox(
+            quadro, textvariable=var_variante, values=opcoes_variante, state="readonly"
+        ).pack(fill="x")
+
+        def confirmar() -> None:
+            modelo_base = campo_modelo.get().strip().upper()
+            if not modelo_base:
+                messagebox.showerror("Modelo em branco", "Digite o modelo base (ex.: CBH8).", parent=dialogo)
+                return
+
+            partes = [modelo_base]
+            if var_2eixos.get():
+                partes.append("2E")
+            nome_completo = " ".join(partes)
+            if var_variante.get() != "(nenhuma)":
+                nome_completo += f" - {var_variante.get()}"
+
+            origem = filedialog.askopenfilename(
+                title=f"Escolher o PDF de '{nome_completo}'",
+                filetypes=[("PDF", "*.pdf")],
+                parent=dialogo,
+            )
+            if not origem:
+                return
+
+            try:
+                entrada = catalogo_pecas.adicionar_modelo_customizado(nome_completo)
+            except ValueError as erro:
+                messagebox.showerror("Modelo já existe", str(erro), parent=dialogo)
+                return
+
+            pasta_destino.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copyfile(origem, entrada.arquivo)
+            except OSError as erro:
+                messagebox.showerror("Erro ao copiar o arquivo", str(erro), parent=dialogo)
+                return
+
+            self._montar_linha(pai_lista, entrada.modelo, entrada.arquivo, pasta_destino)
+            messagebox.showinfo(
+                "Modelo adicionado",
+                f"'{entrada.modelo}' adicionado — já funciona nesta execução, sem precisar reiniciar.",
+                parent=dialogo,
+            )
+            dialogo.destroy()
+
+        botoes = tk.Frame(quadro)
+        botoes.pack(fill="x", pady=(16, 0))
+        tk.Button(botoes, text="Cancelar", command=dialogo.destroy).pack(side="right", padx=(6, 0))
+        tk.Button(botoes, text="Adicionar", command=confirmar).pack(side="right")
 
     def _montar_linha(
         self,

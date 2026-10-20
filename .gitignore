@@ -5,6 +5,11 @@ pdf_comprimidos/
 _originais_sem_comprimir/
 .venv/
 
+# Modelos de catálogo adicionados pelo próprio usuário (tela "Gerenciar
+# catálogo e manuais" > "Adicionar modelo novo") — dado local de cada
+# instalação, não deve ser versionado nem sobrescrito por um "git pull".
+modelos_customizados.json
+
 # Artefatos de exploração/debug (dumps da API do Ploomes, scripts de uso
 # único) — não fazem parte do app, não precisam ir pro repositório do cliente.
 _debug_*.json

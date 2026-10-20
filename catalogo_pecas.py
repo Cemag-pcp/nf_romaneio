@@ -15,8 +15,17 @@ cai pro marcador de eixos ("2E", quando um dos candidatos exige) e, por
 último, procura a palavra-chave (GRANELEIRA/CAFEEIRA/...) solta no
 ProductName do Ploomes. Se mesmo assim continuar ambíguo, devolve todos os
 candidatos — não adivinha.
+
+A lista de modelos conhecidos tem duas partes: _MODELOS_BASE (fixa, no
+código — os modelos originais do projeto) e os modelos CUSTOMIZADOS,
+guardados em modelos_customizados.json (ver ARQUIVO_MODELOS_CUSTOMIZADOS) —
+essa segunda parte existe pra gerenciar_arquivos.py poder deixar o usuário
+adicionar um modelo novo pela própria tela (botão "Adicionar modelo novo"),
+sem precisar editar este arquivo .py (pedido do usuário 2026-10-20: "o
+usuário não consegue adicionar novos catálogos").
 """
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -25,6 +34,7 @@ from normalizacao import normalizar_codigo
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_CATALOGO = BASE_DIR / "CAT. PEÇAS"
+ARQUIVO_MODELOS_CUSTOMIZADOS = BASE_DIR / "modelos_customizados.json"
 
 SIGLAS_VARIANTE = {
     "UG": "USO GERAL",
@@ -58,7 +68,7 @@ def _montar_entrada(modelo_com_descricao: str) -> EntradaCatalogo:
     )
 
 
-_MODELOS = [
+_MODELOS_BASE = [
     "CBH5 - USO GERAL",
     "CBH6 - FORRAGEIRA",
     "CBH6 2E - FORRAGEIRA",
@@ -85,7 +95,46 @@ _MODELOS = [
     "FTC6500R",
 ]
 
+
+def _carregar_modelos_customizados() -> list:
+    if not ARQUIVO_MODELOS_CUSTOMIZADOS.exists():
+        return []
+    try:
+        return json.loads(ARQUIVO_MODELOS_CUSTOMIZADOS.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def _salvar_modelos_customizados(modelos: list) -> None:
+    ARQUIVO_MODELOS_CUSTOMIZADOS.write_text(
+        json.dumps(modelos, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+_MODELOS = _MODELOS_BASE + _carregar_modelos_customizados()
+
 CATALOGO = [_montar_entrada(m) for m in _MODELOS]
+
+
+def adicionar_modelo_customizado(modelo_com_descricao: str) -> EntradaCatalogo:
+    """Adiciona um modelo novo ao catálogo — grava em
+    modelos_customizados.json (persiste entre execuções) E já inclui em
+    CATALOGO na hora (pra funcionar sem precisar reiniciar o app). Chamado
+    por gerenciar_arquivos.py quando o usuário usa "Adicionar modelo novo".
+    `modelo_com_descricao` no mesmo formato de _MODELOS_BASE (ex.: "CBH8 2E
+    - FORRAGEIRA", ou só "CBH8" sem variante). Levanta ValueError se esse
+    modelo já existir (em _MODELOS_BASE ou já customizado)."""
+    if modelo_com_descricao in _MODELOS:
+        raise ValueError(f"O modelo '{modelo_com_descricao}' já existe no catálogo.")
+
+    customizados = _carregar_modelos_customizados()
+    customizados.append(modelo_com_descricao)
+    _salvar_modelos_customizados(customizados)
+
+    _MODELOS.append(modelo_com_descricao)
+    entrada = _montar_entrada(modelo_com_descricao)
+    CATALOGO.append(entrada)
+    return entrada
 
 
 def buscar_catalogo(codigo_produto: str, nome_produto: str = "") -> list:
