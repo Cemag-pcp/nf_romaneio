@@ -18,11 +18,14 @@ e chama catalogo_pecas.adicionar_modelo_customizado(), que grava em
 modelos_customizados.json (fora do código) e já atualiza a busca na hora,
 sem precisar reiniciar o app.
 
-Manuais de montagem NÃO têm esse botão: manuais.buscar_manual() usa regras
-fixas de família/eixos no código (CBHM 1E/2E, CBH 1E/2E, FTC genérico, FA
-genérico, F 2E — ver docstring de manuais.py), não uma lista de modelos
-como o catálogo — não dá pra generalizar "adicionar modelo novo" do mesmo
-jeito sem risco de a regra nova colidir com alguma das fixas.
+Manuais de montagem também têm esse botão (pedido do usuário 2026-10-21),
+mas o diálogo é mais simples: manuais.buscar_manual() usa regras fixas de
+família/eixos pros "slots" genéricos (CBHM 1E/2E, CBH 1E/2E, FTC genérico,
+FA genérico, F 2E — ver docstring de manuais.py; esses NÃO dá pra
+generalizar, risco de colidir com as regras fixas), mas os CÓDIGOS EXATOS
+(FTC4300R, FA5, ...) são só pares código->arquivo — por isso o diálogo pede
+só o código exato, e chama manuais.adicionar_manual_customizado(), que
+grava em manuais_customizados.json (fora do código).
 """
 
 import os
@@ -32,6 +35,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import catalogo_pecas
+import manuais
 from catalogo_pecas import CATALOGO, PASTA_CATALOGO, SIGLAS_VARIANTE
 from manuais import MODELOS_MANUAL, PASTA_MANUAIS
 from termo_garantia import ARQUIVO_TERMO, PASTA_TERMO
@@ -101,9 +105,12 @@ class JanelaGerenciarArquivos(tk.Toplevel):
 
         self._montar_lista(
             aba_catalogo, [(c.modelo, c.arquivo) for c in CATALOGO], PASTA_CATALOGO,
-            permitir_adicionar_modelo=True,
+            tipo_novo_modelo="catalogo",
         )
-        self._montar_lista(aba_manuais, MODELOS_MANUAL, PASTA_MANUAIS)
+        self._montar_lista(
+            aba_manuais, MODELOS_MANUAL, PASTA_MANUAIS,
+            tipo_novo_modelo="manual",
+        )
         self._montar_termo(aba_termo)
 
     def _montar_termo(self, pai: tk.Frame) -> None:
@@ -137,7 +144,7 @@ class JanelaGerenciarArquivos(tk.Toplevel):
         )
 
     def _montar_lista(
-        self, pai: tk.Frame, itens: list, pasta_destino: Path, permitir_adicionar_modelo: bool = False
+        self, pai: tk.Frame, itens: list, pasta_destino: Path, tipo_novo_modelo: str | None = None
     ) -> None:
         cabecalho = tk.Frame(pai)
         cabecalho.pack(fill="x", padx=6, pady=(6, 2))
@@ -150,16 +157,16 @@ class JanelaGerenciarArquivos(tk.Toplevel):
         for modelo, caminho in itens:
             self._montar_linha(quadro.interior, modelo, caminho, pasta_destino)
 
-        if permitir_adicionar_modelo:
+        if tipo_novo_modelo:
             linha_novo = tk.Frame(pai)
             linha_novo.pack(fill="x", padx=6, pady=(0, 8))
-            tk.Button(
-                linha_novo,
-                text="+ Adicionar modelo novo...",
-                command=lambda: self._abrir_dialogo_novo_modelo(quadro.interior, pasta_destino),
-            ).pack(side="left")
+            if tipo_novo_modelo == "catalogo":
+                comando = lambda: self._abrir_dialogo_novo_catalogo(quadro.interior, pasta_destino)
+            else:
+                comando = lambda: self._abrir_dialogo_novo_manual(quadro.interior, pasta_destino)
+            tk.Button(linha_novo, text="+ Adicionar modelo novo...", command=comando).pack(side="left")
 
-    def _abrir_dialogo_novo_modelo(self, pai_lista: tk.Frame, pasta_destino: Path) -> None:
+    def _abrir_dialogo_novo_catalogo(self, pai_lista: tk.Frame, pasta_destino: Path) -> None:
         dialogo = tk.Toplevel(self)
         dialogo.title("Adicionar modelo novo ao catálogo")
         dialogo.geometry("420x260")
@@ -232,6 +239,72 @@ class JanelaGerenciarArquivos(tk.Toplevel):
             self._montar_linha(pai_lista, entrada.modelo, entrada.arquivo, pasta_destino)
             messagebox.showinfo(
                 "Modelo adicionado",
+                f"'{entrada.modelo}' adicionado — já funciona nesta execução, sem precisar reiniciar.",
+                parent=dialogo,
+            )
+            dialogo.destroy()
+
+        botoes = tk.Frame(quadro)
+        botoes.pack(fill="x", pady=(16, 0))
+        tk.Button(botoes, text="Cancelar", command=dialogo.destroy).pack(side="right", padx=(6, 0))
+        tk.Button(botoes, text="Adicionar", command=confirmar).pack(side="right")
+
+    def _abrir_dialogo_novo_manual(self, pai_lista: tk.Frame, pasta_destino: Path) -> None:
+        dialogo = tk.Toplevel(self)
+        dialogo.title("Adicionar modelo novo aos manuais")
+        dialogo.geometry("420x210")
+        dialogo.transient(self)
+        dialogo.grab_set()
+
+        quadro = tk.Frame(dialogo, padx=14, pady=14)
+        quadro.pack(fill="both", expand=True)
+
+        tk.Label(
+            quadro,
+            text=(
+                "Use só pra um código que precisa de manual PRÓPRIO, diferente do genérico da "
+                "família dele (como já acontece com FTC4300R, FA5, FT10500-2E, CTH4500, ROÇAX1800). "
+                "O código deve ser o início exato do código do produto no Ploomes."
+            ),
+            wraplength=390,
+            justify="left",
+        ).pack(fill="x", pady=(0, 10))
+
+        tk.Label(quadro, text="Código exato (ex.: FTC8000):", anchor="w").pack(fill="x")
+        campo_codigo = tk.Entry(quadro)
+        campo_codigo.pack(fill="x", pady=(2, 10))
+        campo_codigo.focus()
+
+        def confirmar() -> None:
+            codigo = campo_codigo.get().strip().upper()
+            if not codigo:
+                messagebox.showerror("Código em branco", "Digite o código exato (ex.: FTC8000).", parent=dialogo)
+                return
+
+            origem = filedialog.askopenfilename(
+                title=f"Escolher o PDF do manual de '{codigo}'",
+                filetypes=[("PDF", "*.pdf")],
+                parent=dialogo,
+            )
+            if not origem:
+                return
+
+            try:
+                entrada = manuais.adicionar_manual_customizado(codigo)
+            except ValueError as erro:
+                messagebox.showerror("Código já existe", str(erro), parent=dialogo)
+                return
+
+            pasta_destino.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copyfile(origem, entrada.arquivo)
+            except OSError as erro:
+                messagebox.showerror("Erro ao copiar o arquivo", str(erro), parent=dialogo)
+                return
+
+            self._montar_linha(pai_lista, entrada.modelo, entrada.arquivo, pasta_destino)
+            messagebox.showinfo(
+                "Manual adicionado",
                 f"'{entrada.modelo}' adicionado — já funciona nesta execução, sem precisar reiniciar.",
                 parent=dialogo,
             )
