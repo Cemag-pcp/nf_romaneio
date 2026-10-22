@@ -146,6 +146,7 @@ DEFAULT_USER_NOME_RESPONSAVEL_POS_VENDA = "Integração - App vendas"
 # clicar em "Enviar e-mail" na tela do Deal.
 EMAIL_COPIA_PEDIDOS = "vendas.pedidos@cemag.com.br"
 EMAIL_COPIA_ADICIONAL = "Sonia@cemag.com.br"
+EMAIL_COPIA_VENDAS = "vendas@cemag.com.br"
 
 
 def _headers() -> dict:
